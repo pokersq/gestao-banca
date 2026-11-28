@@ -43,11 +43,13 @@ const Bank = (() => {
    * Resumo mês a mês: banca inicial, stake (pct% da banca inicial),
    * lucro, volume, ROI e banca final. Inclui o mês atual mesmo sem apostas.
    */
-  function monthly(bets, settings) {
+  function monthly(bets, settings, moves = []) {
     const byMonth = {};
     bets.forEach((b) => { (byMonth[monthKey(b.date)] ||= []).push(b); });
+    const movesByMonth = {};
+    moves.forEach((m) => { (movesByMonth[monthKey(m.date)] ||= []).push(m); });
 
-    const keys = Object.keys(byMonth).sort();
+    const keys = [...new Set([...Object.keys(byMonth), ...Object.keys(movesByMonth)])].sort();
     const now = todayKey();
     const first = keys[0] || now;
     const last = [keys[keys.length - 1] || now, now].sort()[1];
@@ -63,6 +65,10 @@ const Bank = (() => {
       const staked = round2(resolved.reduce((s, b) => s + b.stake, 0));
       const wins = resolved.filter(isWin).length;
       const losses = resolved.filter(isLoss).length;
+      const mv = movesByMonth[k] || [];
+      const deposits = round2(mv.filter((m) => m.amount > 0).reduce((s, m) => s + m.amount, 0));
+      const withdrawals = round2(-mv.filter((m) => m.amount < 0).reduce((s, m) => s + m.amount, 0));
+      const net = round2(deposits - withdrawals);
       const row = {
         key: k,
         startBank: round2(bank),
@@ -77,12 +83,30 @@ const Bank = (() => {
         profit, staked,
         roi: staked ? profit / staked : 0,
         hitRate: wins + losses ? wins / (wins + losses) : 0,
-        endBank: round2(bank + profit)
+        // Depósitos / levantamentos do mês: entram na banca final (e na stake do mês seguinte)
+        deposits, withdrawals, moves: net,
+        endBank: round2(bank + profit + net)
       };
       rows.push(row);
-      bank += profit;
+      bank += profit + net;
     }
     return rows;
+  }
+
+  /** Apostas resolvidas e movimentos por ordem de data (no mesmo dia, os movimentos primeiro). */
+  function timeline(bets, moves) {
+    const ev = [
+      ...moves.map((m) => ({ date: m.date, order: 0, id: m.id, move: m, delta: m.amount })),
+      ...bets.filter(isResolved).map((b) => ({ date: b.date, order: 1, id: b.id, bet: b, delta: b.profit }))
+    ];
+    return ev.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.id - b.id);
+  }
+
+  /** Totais de depósitos e levantamentos. */
+  function movesTotal(moves = []) {
+    const deposits = round2(moves.filter((m) => m.amount > 0).reduce((s, m) => s + m.amount, 0));
+    const withdrawals = round2(-moves.filter((m) => m.amount < 0).reduce((s, m) => s + m.amount, 0));
+    return { deposits, withdrawals, net: round2(deposits - withdrawals) };
   }
 
   /** Lucro em unidades: cada aposta dividida pela stake (1u) do seu mês. */
@@ -92,10 +116,12 @@ const Bank = (() => {
   }
 
   /** Queda da banca desde o ponto mais alto: máxima de sempre e atual. */
-  function drawdown(bets, settings) {
+  function drawdown(bets, settings, moves = []) {
     let bank = settings.initialBank, peak = bank, max = 0, maxPct = 0;
-    sortChrono(bets).filter(isResolved).forEach((b) => {
-      bank += b.profit;
+    timeline(bets, moves).forEach((e) => {
+      bank += e.delta;
+      // Depositar ou levantar não é ganhar nem perder: desloca o pico pelo mesmo valor
+      if (e.move) { peak += e.delta; return; }
       peak = Math.max(peak, bank);
       if (peak - bank > max) { max = peak - bank; maxPct = (peak - bank) / peak; }
     });
@@ -103,9 +129,9 @@ const Bank = (() => {
   }
 
   /** Stake de referência (1u) para a data indicada. */
-  function stakeFor(date, bets, settings) {
+  function stakeFor(date, bets, settings, moves = []) {
     const key = monthKey(date);
-    const rows = monthly(bets, settings);
+    const rows = monthly(bets, settings, moves);
     const row = rows.find((r) => r.key === key);
     if (row) return row.stake;
     // Mês fora do intervalo calculado: usa banca atual (futuro) ou inicial (passado)
@@ -139,12 +165,13 @@ const Bank = (() => {
   }
 
   /** Série da banca aposta a aposta (para o gráfico). */
-  function bankSeries(bets, settings) {
-    let bank = settings.initialBank;
-    const pts = [{ date: null, value: round2(bank) }];
-    sortChrono(bets).filter(isResolved).forEach((b) => {
-      bank += b.profit;
-      pts.push({ date: b.date, value: round2(bank), bet: b });
+  function bankSeries(bets, settings, moves = []) {
+    let bank = settings.initialBank, capital = settings.initialBank;
+    const pts = [{ date: null, value: round2(bank), capital: round2(capital) }];
+    timeline(bets, moves).forEach((e) => {
+      bank += e.delta;
+      if (e.move) capital += e.delta;
+      pts.push({ date: e.date, value: round2(bank), capital: round2(capital), bet: e.bet, move: e.move });
     });
     return pts;
   }
@@ -195,7 +222,7 @@ const Bank = (() => {
 
   return {
     round2, monthKey, STATUS_LABEL, calcProfit, isResolved, isWin, isLoss,
-    sortChrono, monthly, stakeFor, summary, unitsProfit, drawdown, bankSeries, streaks, sideOf,
+    sortChrono, monthly, stakeFor, summary, unitsProfit, drawdown, movesTotal, bankSeries, streaks, sideOf,
     groupStats, oddsStats
   };
 })();

@@ -105,7 +105,7 @@ const Sync = (() => {
     const body = {
       format: 2,
       updatedAt: st.updatedAt || Date.now(),
-      state: { settings: st.settings, bets: st.bets, nextId: st.nextId }
+      state: { settings: st.settings, bets: st.bets, nextId: st.nextId, moves: st.moves || [] }
     };
     const payload = await Vault.encryptWithKey(body, vault.keyB64, vault.salt, vault.iter);
     const content = btoa(JSON.stringify(payload)); // payload só tem ASCII

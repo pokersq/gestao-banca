@@ -20,17 +20,6 @@ const Insights = (() => {
     return wl.length ? wl.reduce((s, b) => s + 1 / b.odd, 0) / wl.length : 0;
   }
 
-  /** Maior queda da banca dentro do mês (desde o ponto mais alto). */
-  function drawdown(bets, startBank) {
-    let bank = startBank, peak = startBank, max = 0, maxPct = 0;
-    Bank.sortChrono(bets).filter(Bank.isResolved).forEach((b) => {
-      bank += b.profit;
-      peak = Math.max(peak, bank);
-      if (peak - bank > max) { max = peak - bank; maxPct = (peak - bank) / peak; }
-    });
-    return { value: r2(max), pct: maxPct };
-  }
-
   /** Grupos (mercado, competição, odd) com lucro em unidades. */
   function groups(resolved, unit) {
     const withU = (g, dim) => ({ ...g, dim, units: unit ? g.profit / unit : 0 });
@@ -47,8 +36,8 @@ const Insights = (() => {
     return { a: sa, b: sb };
   }
 
-  function report(allBets, settings, key) {
-    const rows = Bank.monthly(allBets, settings);
+  function report(allBets, settings, key, moves = []) {
+    const rows = Bank.monthly(allBets, settings, moves);
     const idx = rows.findIndex((r) => r.key === key);
     if (idx < 0) return null;
     const row = rows[idx];
@@ -62,7 +51,9 @@ const Insights = (() => {
     const unit = row.stake;
     const units = unit ? row.profit / unit : 0;
     const be = breakEven(resolved);
-    const dd = drawdown(bets, row.startBank);
+    const monthMoves = moves.filter((m) => Bank.monthKey(m.date) === key);
+    const ddRaw = Bank.drawdown(bets, { initialBank: row.startBank }, monthMoves);
+    const dd = { value: ddRaw.max, pct: ddRaw.maxPct };
     const st = Bank.streaks(resolved);
 
     /* Melhor / pior */

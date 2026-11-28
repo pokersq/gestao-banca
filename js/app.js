@@ -81,21 +81,25 @@ function startApp() {
   /* ---------- Render geral ---------- */
   /** No primeiro uso de cada mês, fixa a stake desse mês (não muda com pendentes do mês anterior). */
   function freezeStake() {
-    const rows = Bank.monthly(S.bets, S.settings);
+    const rows = Bank.monthly(S.bets, S.settings, mv());
     const cur = rows[rows.length - 1];
     if (cur.frozen) return;
     Store.setSettings({ frozenStakes: { ...(S.settings.frozenStakes || {}), [cur.key]: cur.stake } });
   }
 
+  /** Depósitos e levantamentos registados. */
+  const mv = () => S.moves || [];
+
   function render() {
     freezeStake();
-    const rows = Bank.monthly(S.bets, S.settings);
+    const rows = Bank.monthly(S.bets, S.settings, mv());
     const cur = rows[rows.length - 1];
     const sum = Bank.summary(S.bets);
-    const bank = Bank.round2(S.settings.initialBank + sum.profit);
+    const capital = Bank.round2(S.settings.initialBank + Bank.movesTotal(mv()).net); // dinheiro posto na banca
+    const bank = Bank.round2(capital + sum.profit);
 
     $('#sideBank').textContent = eur(bank);
-    $('#sideBank').className = bank >= S.settings.initialBank ? 'pos' : 'neg';
+    $('#sideBank').className = bank >= capital ? 'pos' : 'neg';
     $('#sideStake').textContent = eur(cur.stake);
     const pb = $('#pendingBadge');
     pb.hidden = !sum.pendingCount;
@@ -117,13 +121,18 @@ function startApp() {
     const cur = rows[rows.length - 1];
     renderReportBanner(rows);
     const st = Bank.streaks(S.bets);
-    const growth = (bank - S.settings.initialBank) / S.settings.initialBank;
+    const mt = Bank.movesTotal(mv());
+    const capital = S.settings.initialBank + mt.net;
+    const growth = capital ? sum.profit / capital : 0;
+    const bankSub = mt.deposits || mt.withdrawals
+      ? `Lucro ${signed(sum.profit)} · ${[mt.deposits && `+${eur(mt.deposits)} depositados`, mt.withdrawals && `−${eur(mt.withdrawals)} levantados`].filter(Boolean).join(' · ')}`
+      : `${signed(sum.profit)} (${pct(growth)}) desde o início`;
     const units = Bank.unitsProfit(S.bets, rows);
     const curUnits = cur.stake ? cur.profit / cur.stake : 0;
-    const dd = Bank.drawdown(S.bets, S.settings);
+    const dd = Bank.drawdown(S.bets, S.settings, mv());
     const seq = st.curType ? ` · seq. ${st.cur}${st.curType === 'W' ? 'G' : 'P'}` : '';
     const kpis = [
-      { label: 'Banca atual', value: eur(bank), sub: `${signed(sum.profit)} (${pct(growth)}) desde o início`, cls: 'highlight', valCls: '' },
+      { label: 'Banca atual', value: eur(bank), sub: bankSub, cls: 'highlight', valCls: '' },
       { label: 'Lucro total', value: signed(sum.profit), sub: `${fmtU(units)} · ${eur(sum.staked)} apostados`, valCls: cls(sum.profit), glow: sum.profit >= 0 ? 'rgba(34,197,94,.2)' : 'rgba(244,63,94,.2)' },
       { label: 'ROI / Yield', value: pct(sum.roi, 2), sub: `Odd média ${sum.avgOdd.toFixed(2)}`, valCls: cls(sum.roi) },
       { label: 'Taxa de acerto', value: pct(sum.hitRate), sub: `${sum.wins}G · ${sum.losses}P · ${sum.voids}N${seq}`, glow: 'rgba(34,211,238,.2)' },
@@ -139,7 +148,7 @@ function startApp() {
         <div class="k-sub">${k.sub}</div>
       </div>`).join('');
 
-    const series = Bank.bankSeries(S.bets, S.settings);
+    const series = Bank.bankSeries(S.bets, S.settings, mv());
     const vals = series.map((p) => p.value);
     $('#bankRange').textContent = `Mín ${eur(Math.min(...vals))} · Máx ${eur(Math.max(...vals))}`;
     Charts.bank(series, S.settings.initialBank);
@@ -318,7 +327,7 @@ function startApp() {
 
   /** Bets excluindo a que está a ser editada (para não influenciar a stake do próprio mês). */
   const otherBets = () => { const id = +$('#betId').value; return id ? S.bets.filter((b) => b.id !== id) : S.bets; };
-  const monthStake = () => Bank.stakeFor($('#iDate').value || todayISO(), otherBets(), S.settings);
+  const monthStake = () => Bank.stakeFor($('#iDate').value || todayISO(), otherBets(), S.settings, mv());
   const autoStake = () => Bank.round2(monthStake() * (+$('#iUnits').value || 0));
 
   function formValues() {
@@ -685,7 +694,7 @@ function startApp() {
     go('monthly');
     $('#reportCard').scrollIntoView({ behavior: 'smooth' });
   });
-  $('#reportMonth').addEventListener('input', () => { reportKey = $('#reportMonth').value; renderReport(Bank.monthly(S.bets, S.settings)); });
+  $('#reportMonth').addEventListener('input', () => { reportKey = $('#reportMonth').value; renderReport(Bank.monthly(S.bets, S.settings, mv())); });
 
   function renderReport(rows) {
     const keys = rows.filter((r) => r.n).map((r) => r.key).reverse();
@@ -695,7 +704,7 @@ function startApp() {
     if (!reportKey || !keys.includes(reportKey)) reportKey = lastClosedMonth(rows) || keys[0];
     $('#reportMonth').innerHTML = keys.map((k) => `<option value="${k}" ${k === reportKey ? 'selected' : ''}>${monthName(k).replace(/^./, (c) => c.toUpperCase())}${k === curKey ? ' (em curso)' : ''}</option>`).join('');
 
-    const R = Insights.report(S.bets, S.settings, reportKey);
+    const R = Insights.report(S.bets, S.settings, reportKey, mv());
     if (!R) return;
     if (reportKey !== curKey && reportKey > (localStorage.getItem(SEEN_KEY) || '')) localStorage.setItem(SEEN_KEY, reportKey);
 
@@ -737,7 +746,7 @@ function startApp() {
         ${kpi('Lucro', signed(row.profit), `${fmtU(R.units)} ${delta(row.profit, prev && prev.profit, eur)}`, cls(row.profit))}
         ${kpi('ROI', pct(row.roi), delta(row.roi, prev ? prev.roi : R.avgRoi, ppTxt), cls(row.roi))}
         ${kpi('Acerto', pct(row.hitRate), `precisavas de ${pct(R.breakEven)} para não perder`, hitCls)}
-        ${kpi('Banca', `${eur(row.startBank)} → ${eur(row.endBank)}`, `${row.n} apostas · ${row.wins}G ${row.losses}P ${row.voids}N`)}
+        ${kpi('Banca', `${eur(row.startBank)} → ${eur(row.endBank)}`, `${row.n} apostas · ${row.wins}G ${row.losses}P ${row.voids}N${row.moves ? ` · ${signed(row.moves)} em depósitos/levant.` : ''}`)}
         ${kpi('Maior queda', R.drawdown.value ? `−${eur(R.drawdown.value)}` : '—', R.drawdown.value ? `${pct(R.drawdown.pct)} desde o pico do mês` : 'a banca nunca desceu do máximo', R.drawdown.pct >= 0.15 ? 'neg' : '')}
         ${kpi('Sequências', `${R.streaks.bestW}G · ${R.streaks.bestL}P`, 'maior série de ganhas · de perdidas')}
       </div>
@@ -765,8 +774,10 @@ function startApp() {
         <div class="m-row"><span>Apostas</span><strong>${r.n}${r.pending ? ` (${r.pending} pend.)` : ''}</strong></div>
         <div class="m-row"><span>Acerto</span><strong>${pct(r.hitRate)}</strong></div>
         <div class="m-row"><span>ROI</span><strong class="${cls(r.roi)}">${pct(r.roi)}</strong></div>
+        ${r.moves ? `<div class="m-row"><span>Depósitos / levant.</span><strong class="${cls(r.moves)}">${signed(r.moves)}</strong></div>` : ''}
         <div class="m-row"><span>Banca final</span><strong>${eur(r.endBank)}</strong></div>
       </div>`).join('');
+    const mt = Bank.movesTotal(mv());
 
     Charts.monthBank(rows, (k) => monthName(k, true));
 
@@ -775,7 +786,7 @@ function startApp() {
       <thead><tr>
         <th>Mês</th><th class="num">Banca inicial</th><th class="num">Stake</th><th class="num">Apostas</th>
         <th class="num">G / P / N</th><th class="num">Acerto</th><th class="num">Apostado</th>
-        <th class="num">Lucro</th><th class="num">ROI</th><th class="num">Banca final</th>
+        <th class="num">Lucro</th><th class="num">ROI</th><th class="num">Dep. / levant.</th><th class="num">Banca final</th>
       </tr></thead>
       <tbody>${rows.map((r) => `
         <tr>
@@ -788,6 +799,7 @@ function startApp() {
           <td class="num">${eur(r.staked)}</td>
           <td class="num ${cls(r.profit)}"><strong>${signed(r.profit)}</strong></td>
           <td class="num ${cls(r.roi)}">${pct(r.roi)}</td>
+          <td class="num ${cls(r.moves)}">${r.moves ? signed(r.moves) : '—'}</td>
           <td class="num"><strong>${eur(r.endBank)}</strong></td>
         </tr>`).join('')}
       </tbody>
@@ -796,7 +808,8 @@ function startApp() {
         <td class="num"><span class="pos">${tot.wins}</span> / <span class="neg">${tot.losses}</span> / <span class="muted">${tot.voids}</span></td>
         <td class="num">${pct(tot.hitRate)}</td><td class="num">${eur(tot.staked)}</td>
         <td class="num ${cls(tot.profit)}">${signed(tot.profit)}</td><td class="num ${cls(tot.roi)}">${pct(tot.roi)}</td>
-        <td class="num">${eur(S.settings.initialBank + tot.profit)}</td>
+        <td class="num ${cls(mt.net)}">${mt.net ? signed(mt.net) : '—'}</td>
+        <td class="num">${eur(S.settings.initialBank + tot.profit + mt.net)}</td>
       </tr></tfoot>`;
   }
 
@@ -804,7 +817,64 @@ function startApp() {
   function renderSettings() {
     $('#sBank').value = S.settings.initialBank;
     $('#sPct').value = S.settings.stakePct;
+    renderMoves();
   }
+
+  /* ---------- Depósitos / levantamentos ---------- */
+  let moveType = 'in';
+  function setMoveType(t) {
+    moveType = t;
+    $$('#moveType .chip').forEach((c) => c.classList.toggle('active', c.dataset.t === t));
+    $('#mSubmit').textContent = t === 'in' ? 'Registar depósito' : 'Registar levantamento';
+  }
+  $$('#moveType .chip').forEach((c) => c.addEventListener('click', () => setMoveType(c.dataset.t)));
+
+  function renderMoves() {
+    if (!$('#mDate').value) $('#mDate').value = todayISO();
+    const list = [...mv()].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+    const mt = Bank.movesTotal(mv());
+    $('#movesList').innerHTML = list.length
+      ? `<div class="m-head"><span>Histórico</span><span>Depositado ${eur(mt.deposits)} · levantado ${eur(mt.withdrawals)}</span></div>` +
+        list.map((m) => `
+        <div class="move-item">
+          <span class="mv-date">${fmtDate(m.date)}</span>
+          <span class="mv-note">${m.amount > 0 ? 'Depósito' : 'Levantamento'}${m.note ? ` · ${esc(m.note)}` : ''}</span>
+          <span class="mv-amount ${cls(m.amount)}">${m.amount > 0 ? '+' : '−'}${eur(Math.abs(m.amount))}</span>
+          <button class="icon-btn" type="button" data-del-move="${m.id}" title="Apagar">🗑</button>
+        </div>`).join('')
+      : '<p class="muted small">Ainda não registaste depósitos nem levantamentos.</p>';
+  }
+
+  $('#moveForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = Bank.round2(+$('#mAmount').value);
+    const date = $('#mDate').value;
+    if (!(value > 0) || !date) { toast('Indica a data e um valor maior que zero', 'err'); return; }
+    const rows = Bank.monthly(S.bets, S.settings, mv());
+    const bankNow = rows[rows.length - 1].endBank;
+    if (moveType === 'out' && value > bankNow) { toast(`Não podes levantar mais do que a banca (${eur(bankNow)})`, 'err'); return; }
+    const amount = moveType === 'in' ? value : -value;
+    Store.addMove({ date, amount, note: $('#mNote').value.trim() });
+    $('#mAmount').value = ''; $('#mNote').value = '';
+    toast(`${moveType === 'in' ? 'Depósito' : 'Levantamento'} de ${eur(value)} registado ✓`);
+    render();
+  });
+
+  $('#movesList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-del-move]');
+    if (!b) return;
+    const m = mv().find((x) => x.id === +b.dataset.delMove);
+    const ok = await confirmDialog('Apagar movimento?', `${m.amount > 0 ? 'Depósito' : 'Levantamento'} de ${eur(Math.abs(m.amount))} em ${fmtDate(m.date)}.`, 'Apagar');
+    if (!ok) return;
+    Store.deleteMove(m.id);
+    toast('Movimento apagado');
+    render();
+  });
+
+  $('#btnMoves').addEventListener('click', () => {
+    go('settings');
+    setTimeout(() => { $('#movesCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('#mAmount').focus({ preventScroll: true }); }, 50);
+  });
 
   $('#settingsForm').addEventListener('submit', (e) => {
     e.preventDefault();

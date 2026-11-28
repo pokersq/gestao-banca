@@ -36,7 +36,7 @@ const Store = (() => {
   function freshState() {
     const settings = { ...DEFAULT_SETTINGS, ...(window.SEED_SETTINGS || {}) };
     const bets = buildSeed(settings);
-    return { version: 1, seedVersion: SEED_VERSION, settings, bets, nextId: bets.length + 1 };
+    return { version: 1, seedVersion: SEED_VERSION, settings, bets, nextId: bets.length + 1, moves: [] };
   }
 
   const betKey = (b) => `${b.date}|${b.home}|${b.away}|${b.market}`.toLowerCase();
@@ -91,12 +91,14 @@ const Store = (() => {
           settings: remote.state.settings,
           bets,
           nextId: Math.max(remote.state.nextId || 0, ...bets.map((b) => b.id + 1), 1),
+          moves: remote.state.moves || [],
           updatedAt: remote.updatedAt
         };
         save();
       } else {
         state = local;
       }
+      state.moves ||= [];
       return state;
     }
 
@@ -107,6 +109,7 @@ const Store = (() => {
         if (validate(parsed)) {
           state = parsed.seedVersion === SEED_VERSION ? parsed : syncSeed(parsed);
           if (state !== parsed) save();
+          state.moves ||= [];
           return state;
         }
       }
@@ -155,6 +158,20 @@ const Store = (() => {
     commit();
   }
 
+  /** Depósito (valor positivo) ou levantamento (valor negativo) da banca. */
+  function addMove(move) {
+    state.moves ||= [];
+    move.id = Math.max(0, ...state.moves.map((m) => m.id)) + 1;
+    state.moves.push(move);
+    commit();
+    return move;
+  }
+
+  function deleteMove(id) {
+    state.moves = (state.moves || []).filter((m) => m.id !== id);
+    commit();
+  }
+
   function setSettings(s) {
     state.settings = { ...state.settings, ...s };
     commit();
@@ -179,6 +196,7 @@ const Store = (() => {
           const obj = JSON.parse(reader.result);
           if (!validate(obj)) throw new Error('Ficheiro inválido');
           obj.nextId = Math.max(0, ...obj.bets.map((b) => b.id)) + 1;
+          obj.moves ||= [];
           state = obj;
           commit();
           resolve(state);
@@ -206,5 +224,5 @@ const Store = (() => {
   /** Apaga os dados guardados neste browser. */
   function clearLocal() { localStorage.removeItem(KEY); state = null; }
 
-  return { load, save, get, onCommit, toSeedRows, clearLocal, addBet, updateBet, deleteBet, setSettings, exportJSON, importJSON, reset };
+  return { load, save, get, onCommit, toSeedRows, clearLocal, addBet, updateBet, deleteBet, addMove, deleteMove, setSettings, exportJSON, importJSON, reset };
 })();

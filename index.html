@@ -69,7 +69,10 @@
             <h1>Dashboard</h1>
             <p class="muted">Visão geral da tua banca e desempenho</p>
           </div>
-          <button class="btn btn-primary" data-goto="new">＋ Nova aposta</button>
+          <div class="header-actions">
+            <button class="btn btn-ghost" id="btnMoves" type="button">💶 Depositar / levantar</button>
+            <button class="btn btn-primary" data-goto="new">＋ Nova aposta</button>
+          </div>
         </header>
 
         <button class="report-banner" id="reportBanner" type="button" hidden></button>
@@ -281,6 +284,24 @@
         </header>
 
         <div class="grid-2">
+          <div class="card card-wide" id="movesCard">
+            <h3>💶 Depositar / levantar</h3>
+            <p class="muted small">Dinheiro que pões ou tiras da banca. Não conta como lucro nem prejuízo: só muda a banca. A stake só é recalculada no início do mês seguinte.</p>
+            <form class="form moves-form" id="moveForm" autocomplete="off">
+              <div class="move-type" id="moveType">
+                <button type="button" class="chip active" data-t="in">＋ Depositar</button>
+                <button type="button" class="chip" data-t="out">− Levantar</button>
+              </div>
+              <div class="form-grid">
+                <label>Data<input type="date" id="mDate" required></label>
+                <label>Valor (€)<input type="number" id="mAmount" step="0.01" min="0.01" required placeholder="50,00" inputmode="decimal"></label>
+                <label class="span-2">Nota (opcional)<input type="text" id="mNote" maxlength="80" placeholder="ex.: reforço da banca"></label>
+              </div>
+              <div class="form-actions"><button class="btn btn-primary" type="submit" id="mSubmit">Registar depósito</button></div>
+            </form>
+            <div class="moves-list" id="movesList"></div>
+          </div>
+
           <form class="card form" id="settingsForm">
             <h3>Gestão de banca</h3>
             <div class="form-grid">

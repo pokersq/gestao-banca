@@ -64,8 +64,9 @@ const Charts = (() => {
             backgroundColor: (c) => (c.chart.chartArea ? gradient(c.chart.ctx, c.chart.chartArea, '#7c5cff') : 'transparent')
           },
           {
-            label: 'Banca inicial',
-            data: values.map(() => initial),
+            // Dinheiro posto na banca (inicial ± depósitos/levantamentos)
+            label: 'Capital',
+            data: series.map((p) => p.capital ?? initial),
             borderColor: 'rgba(255,255,255,0.25)',
             borderDash: [5, 5],
             borderWidth: 1,
@@ -83,11 +84,13 @@ const Charts = (() => {
             callbacks: {
               title: (items) => {
                 const p = series[items[0].dataIndex];
+                if (p.move) return p.move.amount > 0 ? 'Depósito' : 'Levantamento';
                 return p.bet ? `${p.bet.home} vs ${p.bet.away}` : 'Banca inicial';
               },
               label: (item) => {
                 const p = series[item.dataIndex];
                 const lines = [`Banca: ${eur(item.parsed.y)}`];
+                if (p.move) lines.push(`${p.move.amount > 0 ? '+' : '−'}${eur(Math.abs(p.move.amount))}${p.move.note ? ` · ${p.move.note}` : ''}`);
                 if (p.bet) lines.push(`${p.bet.market} @ ${p.bet.odd.toFixed(2)}  (${p.bet.profit >= 0 ? '+' : ''}${eur(p.bet.profit)})`);
                 return lines;
               }
