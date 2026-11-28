@@ -6,8 +6,8 @@ const Bank = (() => {
   const monthKey = (date) => date.slice(0, 7); // 'YYYY-MM'
 
   const STATUS_LABEL = {
-    won: 'Ganha', lost: 'Perdida', void: 'Nula',
-    half_won: '½ Ganha', half_lost: '½ Perdida', pending: 'Pendente'
+    won: 'Green', lost: 'Red', void: 'Nula',
+    half_won: '½ Green', half_lost: '½ Red', pending: 'Pendente'
   };
 
   /** Lucro de uma aposta a partir da entrada, odd e estado. */

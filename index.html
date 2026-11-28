@@ -104,17 +104,17 @@
         </header>
 
         <div class="card filters">
-          <input type="search" id="fSearch" placeholder="Pesquisar equipa, competição, mercado…">
+          <input type="search" id="fSearch" placeholder="Pesquisar (ex.: benfica porto, atletico)…">
           <select id="fMonth"><option value="">Todos os meses</option></select>
           <select id="fComp"><option value="">Todas as competições</option></select>
           <select id="fMarket"><option value="">Todos os mercados</option></select>
           <select id="fStatus">
             <option value="">Todos os estados</option>
-            <option value="won">Ganha</option>
-            <option value="lost">Perdida</option>
+            <option value="won">Green</option>
+            <option value="lost">Red</option>
             <option value="void">Nula</option>
-            <option value="half_won">Meia ganha</option>
-            <option value="half_lost">Meia perdida</option>
+            <option value="half_won">½ Green</option>
+            <option value="half_lost">½ Red</option>
             <option value="pending">Pendente</option>
           </select>
           <button class="btn btn-ghost btn-sm" id="fClear">Limpar</button>
@@ -142,10 +142,10 @@
             <input type="hidden" id="betId">
             <div class="form-grid">
               <label>Data<input type="date" id="iDate" required></label>
-              <label>Competição<input type="text" id="iComp" list="dlComp" required placeholder="ex.: Liga Portugal"></label>
-              <label>Equipa casa<input type="text" id="iHome" list="dlTeams" required></label>
-              <label>Equipa fora<input type="text" id="iAway" list="dlTeams" required></label>
-              <label class="span-2">Aposta / mercado<input type="text" id="iMarket" list="dlMarkets" required placeholder="ex.: Vitoria Casa"></label>
+              <label>Competição<input type="text" id="iComp" required placeholder="ex.: Liga Portugal"></label>
+              <label>Equipa casa<input type="text" id="iHome" required placeholder="Escreve ou escolhe"></label>
+              <label>Equipa fora<input type="text" id="iAway" required placeholder="Escreve ou escolhe"></label>
+              <label class="span-2">Aposta / mercado<input type="text" id="iMarket" required placeholder="ex.: Vitoria Casa"></label>
               <label>Odd<input type="number" id="iOdd" step="0.01" min="1.01" required placeholder="1.75"></label>
               <label>Unidades
                 <div class="units">
@@ -159,11 +159,11 @@
               <label class="span-2">Estado
                 <div class="status-picker" id="statusPicker">
                   <button type="button" class="st st-pending active" data-s="pending">Pendente</button>
-                  <button type="button" class="st st-won" data-s="won">Ganha</button>
-                  <button type="button" class="st st-half_won" data-s="half_won">½ Ganha</button>
+                  <button type="button" class="st st-won" data-s="won">Green</button>
+                  <button type="button" class="st st-half_won" data-s="half_won">½ Green</button>
                   <button type="button" class="st st-void" data-s="void">Nula</button>
-                  <button type="button" class="st st-half_lost" data-s="half_lost">½ Perdida</button>
-                  <button type="button" class="st st-lost" data-s="lost">Perdida</button>
+                  <button type="button" class="st st-half_lost" data-s="half_lost">½ Red</button>
+                  <button type="button" class="st st-lost" data-s="lost">Red</button>
                 </div>
               </label>
               <label class="span-2 check"><input type="checkbox" id="iManual"> Definir lucro manualmente</label>
@@ -187,9 +187,6 @@
           </aside>
         </div>
 
-        <datalist id="dlComp"></datalist>
-        <datalist id="dlTeams"></datalist>
-        <datalist id="dlMarkets"></datalist>
       </section>
 
       <!-- PENDENTES -->

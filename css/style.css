@@ -364,6 +364,22 @@ body.locked .app { display: none; }
 .btn:disabled { opacity: .6; cursor: wait; }
 code { background: rgba(255,255,255,.08); padding: 1px 6px; border-radius: 6px; font-size: 12px; }
 
+/* ---------- Combo (sugestões) ---------- */
+.combo { position: relative; }
+.combo-list {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
+  max-height: 264px; overflow-y: auto;
+  padding: 4px; border-radius: var(--radius-sm);
+  background: #141c33; border: 1px solid var(--border-2); box-shadow: var(--shadow);
+}
+.combo-item {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 8px; text-align: left;
+  color: var(--text); font-size: 14px; font-weight: 500;
+}
+.combo-item small { color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.combo-item:hover, .combo-item.active { background: rgba(124, 92, 255, 0.22); }
+
 /* ---------- Sync ---------- */
 .sync-pill {
   position: fixed; top: 14px; right: 16px; z-index: 30;

@@ -21,6 +21,13 @@ function startApp() {
   const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const badge = (s) => `<span class="badge ${s}">${Bank.STATUS_LABEL[s]}</span>`;
 
+  /** Texto normalizado para pesquisa: sem acentos, sem maiúsculas (ex.: "Bodø/Glimt" → "bodo/glimt"). */
+  const SPECIAL = { ø: 'o', æ: 'ae', œ: 'oe', ß: 'ss', ł: 'l', đ: 'd', ı: 'i', ð: 'd', þ: 'th' };
+  const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[øæœßłđıðþ]/g, (c) => SPECIAL[c]);
+  /** Todas as palavras da pesquisa têm de aparecer no texto (por qualquer ordem). */
+  const matches = (text, query) => { const t = norm(text); return norm(query).split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
+
   let S = Store.load(window.REMOTE);
 
   /* ---------- Toast & modal ---------- */
@@ -96,11 +103,11 @@ function startApp() {
       { label: 'Banca atual', value: eur(bank), sub: `${signed(sum.profit)} (${pct(growth)}) desde o início`, cls: 'highlight', valCls: '' },
       { label: 'Lucro total', value: signed(sum.profit), sub: `${eur(sum.staked)} apostados`, valCls: cls(sum.profit), glow: sum.profit >= 0 ? 'rgba(34,197,94,.2)' : 'rgba(244,63,94,.2)' },
       { label: 'ROI / Yield', value: pct(sum.roi, 2), sub: `Odd média ${sum.avgOdd.toFixed(2)}`, valCls: cls(sum.roi) },
-      { label: 'Taxa de acerto', value: pct(sum.hitRate), sub: `${sum.wins}G · ${sum.losses}P · ${sum.voids}N`, glow: 'rgba(34,211,238,.2)' },
+      { label: 'Taxa de acerto', value: pct(sum.hitRate), sub: `${sum.wins} greens · ${sum.losses} reds · ${sum.voids} nulas`, glow: 'rgba(34,211,238,.2)' },
       { label: `Stake de ${monthName(cur.key).split(' ')[0]}`, value: eur(cur.stake), sub: `${S.settings.stakePct}% de ${eur(cur.startBank)}` },
       { label: 'Mês atual', value: signed(cur.profit), sub: `${cur.n} apostas · ROI ${pct(cur.roi)}`, valCls: cls(cur.profit) },
       { label: 'Pendentes', value: sum.pendingCount, sub: `${eur(sum.pendingStake)} em jogo`, glow: 'rgba(245,158,11,.2)' },
-      { label: 'Sequência', value: st.curType ? `${st.cur}${st.curType === 'W' ? 'G' : 'P'}` : '—', sub: `Máx: ${st.bestW} ganhas · ${st.bestL} perdidas`, valCls: st.curType === 'W' ? 'pos' : st.curType === 'L' ? 'neg' : '' }
+      { label: 'Sequência', value: st.curType ? `${st.cur}${st.curType === 'W' ? 'G' : 'R'}` : '—', sub: `Máx: ${st.bestW} greens · ${st.bestL} reds`, valCls: st.curType === 'W' ? 'pos' : st.curType === 'L' ? 'neg' : '' }
     ];
     $('#kpis').innerHTML = kpis.map((k) => `
       <div class="kpi ${k.cls || ''}" style="${k.glow ? `--glow:${k.glow}` : ''}">
@@ -169,14 +176,14 @@ function startApp() {
   const months = () => [...new Set(S.bets.map((b) => Bank.monthKey(b.date)))].sort().reverse();
 
   function filteredBets() {
-    const q = $('#fSearch').value.trim().toLowerCase();
+    const q = $('#fSearch').value.trim();
     const m = $('#fMonth').value, c = $('#fComp').value, mk = $('#fMarket').value, st = $('#fStatus').value;
     return S.bets.filter((b) =>
       (!m || Bank.monthKey(b.date) === m) &&
       (!c || b.competition === c) &&
       (!mk || b.market === mk) &&
       (!st || b.status === st) &&
-      (!q || `${b.home} ${b.away} ${b.competition} ${b.market}`.toLowerCase().includes(q)));
+      (!q || matches(`${b.home} ${b.away} ${b.competition} ${b.market}`, q)));
   }
 
   function sortBets(list) {
@@ -311,12 +318,144 @@ function startApp() {
     $('#pvPct').textContent = S.settings.stakePct;
   }
 
-  function fillDatalists() {
-    const opt = (arr) => arr.map((v) => `<option value="${esc(v)}">`).join('');
-    $('#dlComp').innerHTML = opt(uniq(S.bets.map((b) => b.competition)));
-    $('#dlTeams').innerHTML = opt(uniq(S.bets.flatMap((b) => [b.home, b.away])));
-    $('#dlMarkets').innerHTML = opt(uniq(S.bets.map((b) => b.market)));
+  /* ---------- Seletores com sugestões (competição, equipas, mercado) ---------- */
+
+  /**
+   * Índice de valores já usados: n.º de vezes, data mais recente e (para equipas) competições.
+   * Sem pesquisa, mostra primeiro os usados mais recentemente.
+   */
+  function usage(list) {
+    const map = new Map();
+    list.forEach(({ value, date, comp }) => {
+      if (!value) return;
+      const u = map.get(value) || { value, n: 0, last: '', comps: new Set() };
+      u.n++;
+      if (date > u.last) u.last = date;
+      if (comp) u.comps.add(comp);
+      map.set(value, u);
+    });
+    return [...map.values()];
   }
+
+  const compUsage = () => usage(S.bets.map((b) => ({ value: b.competition, date: b.date })));
+  const marketUsage = () => usage(S.bets.map((b) => ({ value: b.market, date: b.date })));
+  const teamUsage = () => usage(S.bets.flatMap((b) => [
+    { value: b.home, date: b.date, comp: b.competition },
+    { value: b.away, date: b.date, comp: b.competition }
+  ]));
+
+  /** Ordena sugestões: começa por > início de palavra > contém; depois mais recentes / mais usadas. */
+  function rank(items, query, boost = () => 0) {
+    const q = norm(query.trim());
+    return items
+      .map((u) => {
+        const v = norm(u.value);
+        let score;
+        if (!q) score = 0;
+        else if (v.startsWith(q)) score = 0;
+        else if (v.split(/[\s\-/.()]+/).some((w) => w.startsWith(q))) score = 1;
+        else if (matches(u.value, query)) score = 2;
+        else return null;
+        return { ...u, score: score - boost(u) };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.score - b.score || b.last.localeCompare(a.last) || b.n - a.n);
+  }
+
+  /** Valor já existente com a mesma grafia sem acentos (ex.: "atletico de madrid" → "Atlético de Madrid"). */
+  function canonical(value, items) {
+    const v = norm(value.trim());
+    const hit = v && items.find((u) => norm(u.value) === v);
+    return hit ? hit.value : value.trim();
+  }
+
+  function makeCombo(input, { source, hint, next }) {
+    const wrap = document.createElement('div');
+    wrap.className = 'combo';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const list = document.createElement('div');
+    list.className = 'combo-list';
+    list.hidden = true;
+    wrap.appendChild(list);
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocapitalize', 'words');
+
+    let items = [], active = -1;
+
+    function open() {
+      items = source(input.value).slice(0, 8);
+      // Não sugerir o próprio valor quando já está escrito igual
+      if (items.length === 1 && items[0].value === input.value) items = [];
+      active = -1;
+      list.innerHTML = items.map((u, i) => `
+        <button type="button" class="combo-item" data-i="${i}" tabindex="-1">
+          <span>${esc(u.value)}</span>${hint ? `<small>${esc(hint(u))}</small>` : ''}
+        </button>`).join('');
+      list.hidden = !items.length;
+    }
+    const close = () => { list.hidden = true; active = -1; };
+
+    function choose(i) {
+      input.value = items[i].value;
+      close();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (next) { const n = $(next); n.focus(); }
+    }
+
+    function highlight(i) {
+      active = (i + items.length) % items.length;
+      $$('.combo-item', list).forEach((el, k) => el.classList.toggle('active', k === active));
+      $$('.combo-item', list)[active]?.scrollIntoView({ block: 'nearest' });
+    }
+
+    input.addEventListener('focus', open);
+    input.addEventListener('input', (e) => { if (e.isTrusted) open(); });
+    input.addEventListener('keydown', (e) => {
+      if (list.hidden) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); highlight(active + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); highlight(active - 1); }
+      else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(active); }
+      else if (e.key === 'Escape') close();
+    });
+    input.addEventListener('blur', () => {
+      setTimeout(close, 150);
+      // Corrige a grafia para a já usada (acentos / maiúsculas), para as estatísticas não se dividirem
+      const fixed = canonical(input.value, source(''));
+      if (fixed !== input.value) input.value = fixed;
+    });
+    // pointerdown evita que o input perca o foco antes da escolha (importante no telemóvel)
+    list.addEventListener('pointerdown', (e) => {
+      const it = e.target.closest('.combo-item');
+      if (!it) return;
+      e.preventDefault();
+      choose(+it.dataset.i);
+    });
+  }
+
+  makeCombo($('#iComp'), {
+    source: (q) => rank(compUsage(), q),
+    hint: (u) => `${u.n} apostas`,
+    next: '#iHome'
+  });
+
+  // Equipas: as da competição escolhida aparecem primeiro
+  const teamSource = (exclude) => (q) => {
+    const comp = $('#iComp').value.trim();
+    const other = $(exclude).value.trim();
+    return rank(teamUsage().filter((u) => u.value !== other), q, (u) => (comp && u.comps.has(comp) ? 0.5 : 0));
+  };
+  const teamHint = (u) => [...u.comps].slice(0, 2).join(' · ');
+  makeCombo($('#iHome'), { source: teamSource('#iAway'), hint: teamHint, next: '#iAway' });
+  makeCombo($('#iAway'), { source: teamSource('#iHome'), hint: teamHint, next: '#iMarket' });
+
+  makeCombo($('#iMarket'), {
+    source: (q) => rank(marketUsage(), q),
+    hint: (u) => `${u.n}×`,
+    next: '#iOdd'
+  });
+
+  function fillDatalists() { /* sugestões calculadas na hora pelos seletores */ }
 
   function resetForm() {
     $('#betForm').reset();
@@ -398,10 +537,10 @@ function startApp() {
           <span>Lucro pot. <strong class="pos">${signed(Bank.round2(b.stake * (b.odd - 1)))}</strong></span>
         </div>
         <div class="p-actions">
-          <button class="btn btn-won" data-resolve="${b.id}" data-s="won">✓ Ganha</button>
-          <button class="btn btn-lost" data-resolve="${b.id}" data-s="lost">✕ Perdida</button>
+          <button class="btn btn-won" data-resolve="${b.id}" data-s="won">✓ Green</button>
+          <button class="btn btn-lost" data-resolve="${b.id}" data-s="lost">✕ Red</button>
           <button class="btn btn-void" data-resolve="${b.id}" data-s="void">○ Nula</button>
-          <button class="icon-btn" data-edit="${b.id}" title="Editar (½ ganha, ½ perdida…)">✎</button>
+          <button class="icon-btn" data-edit="${b.id}" title="Editar (½ green, ½ red…)">✎</button>
         </div>
       </div>`).join('');
   }
@@ -450,14 +589,14 @@ function startApp() {
       team: (b) => [b.home, b.away],
       side: (b) => Bank.sideOf(b.market)
     };
-    const q = $('#statsSearch').value.trim().toLowerCase();
-    let rows = Bank.groupStats(bets, keyFns[statsGroup]).filter((r) => !q || r.name.toLowerCase().includes(q));
+    const q = $('#statsSearch').value.trim();
+    let rows = Bank.groupStats(bets, keyFns[statsGroup]).filter((r) => !q || matches(r.name, q));
     const { key, dir } = statsSort;
     rows.sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name, 'pt') : a[key] - b[key]) * dir || b.n - a.n);
 
     const cols = [
       ['name', { market: 'Mercado', competition: 'Competição', team: 'Equipa', side: 'Lado' }[statsGroup], false],
-      ['n', 'Apostas', true], ['wins', 'G', true], ['losses', 'P', true], ['voids', 'N', true],
+      ['n', 'Apostas', true], ['wins', 'G', true], ['losses', 'R', true], ['voids', 'N', true],
       ['hitRate', 'Acerto', false], ['avgOdd', 'Odd média', true], ['staked', 'Apostado', true],
       ['profit', 'Lucro', true], ['roi', 'ROI', true]
     ];
@@ -501,7 +640,7 @@ function startApp() {
     $('#monthTable').innerHTML = `
       <thead><tr>
         <th>Mês</th><th class="num">Banca inicial</th><th class="num">Stake</th><th class="num">Apostas</th>
-        <th class="num">G / P / N</th><th class="num">Acerto</th><th class="num">Apostado</th>
+        <th class="num">G / R / N</th><th class="num">Acerto</th><th class="num">Apostado</th>
         <th class="num">Lucro</th><th class="num">ROI</th><th class="num">Banca final</th>
       </tr></thead>
       <tbody>${rows.map((r) => `
