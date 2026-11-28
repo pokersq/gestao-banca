@@ -3,7 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Gestão de Banca · Apostas Desportivas</title>
+  <title>Gestão Banca · Apostas Desportivas</title>
+  <meta name="theme-color" content="#0a0f1e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Gestão Banca">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
@@ -13,7 +21,7 @@
   <div class="lock" id="lock" hidden>
     <form class="lock-box" id="lockForm" autocomplete="off">
       <div class="brand-logo lock-logo">€</div>
-      <h1>Gestão de Banca</h1>
+      <h1>Gestão Banca</h1>
       <p class="muted">Os dados estão cifrados. Introduz a palavra-passe para os abrir.</p>
       <input type="password" id="lockPass" placeholder="Palavra-passe" autocomplete="current-password" required>
       <label class="check"><input type="checkbox" id="lockRemember" checked> Lembrar neste dispositivo</label>
@@ -28,7 +36,7 @@
       <div class="brand">
         <div class="brand-logo">€</div>
         <div class="brand-text">
-          <strong>Gestão de Banca</strong>
+          <strong>Gestão Banca</strong>
           <span>Apostas desportivas</span>
         </div>
       </div>
@@ -112,11 +120,11 @@
           <select id="fMarket"><option value="">Todos os mercados</option></select>
           <select id="fStatus">
             <option value="">Todos os estados</option>
-            <option value="won">Green</option>
-            <option value="lost">Red</option>
+            <option value="won">Ganha</option>
+            <option value="lost">Perdida</option>
             <option value="void">Nula</option>
-            <option value="half_won">½ Green</option>
-            <option value="half_lost">½ Red</option>
+            <option value="half_won">½ Ganha</option>
+            <option value="half_lost">½ Perdida</option>
             <option value="pending">Pendente</option>
           </select>
           <button class="btn btn-ghost btn-sm" id="fClear">Limpar</button>
@@ -161,11 +169,11 @@
               <label class="span-2">Estado
                 <div class="status-picker" id="statusPicker">
                   <button type="button" class="st st-pending active" data-s="pending">Pendente</button>
-                  <button type="button" class="st st-won" data-s="won">Green</button>
-                  <button type="button" class="st st-half_won" data-s="half_won">½ Green</button>
+                  <button type="button" class="st st-won" data-s="won">Ganha</button>
+                  <button type="button" class="st st-half_won" data-s="half_won">½ Ganha</button>
                   <button type="button" class="st st-void" data-s="void">Nula</button>
-                  <button type="button" class="st st-half_lost" data-s="half_lost">½ Red</button>
-                  <button type="button" class="st st-lost" data-s="lost">Red</button>
+                  <button type="button" class="st st-half_lost" data-s="half_lost">½ Perdida</button>
+                  <button type="button" class="st st-lost" data-s="lost">Perdida</button>
                 </div>
               </label>
               <label class="span-2 check"><input type="checkbox" id="iManual"> Definir lucro manualmente</label>
@@ -368,5 +376,11 @@
   <script src="js/sync.js"></script>
   <script src="js/app.js"></script>
   <script src="js/boot.js"></script>
+  <script>
+    // Abrir sem rede: só na versão publicada (no PC, com js/data.js, não é preciso)
+    if ('serviceWorker' in navigator && typeof SEED_BETS === 'undefined' && window.isSecureContext && location.protocol !== 'file:') {
+      navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker:', e));
+    }
+  </script>
 </body>
 </html>

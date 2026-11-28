@@ -6,8 +6,8 @@ const Bank = (() => {
   const monthKey = (date) => date.slice(0, 7); // 'YYYY-MM'
 
   const STATUS_LABEL = {
-    won: 'Green', lost: 'Red', void: 'Nula',
-    half_won: '½ Green', half_lost: '½ Red', pending: 'Pendente'
+    won: 'Ganha', lost: 'Perdida', void: 'Nula',
+    half_won: '½ Ganha', half_lost: '½ Perdida', pending: 'Pendente'
   };
 
   /** Lucro de uma aposta a partir da entrada, odd e estado. */
@@ -53,9 +53,11 @@ const Bank = (() => {
     const last = [keys[keys.length - 1] || now, now].sort()[1];
 
     const rows = [];
+    const frozen = settings.frozenStakes || {};
     let bank = settings.initialBank;
     for (let k = first; k <= last; k = nextMonth(k)) {
       const list = byMonth[k] || [];
+      const computed = round2(bank * settings.stakePct / 100);
       const resolved = list.filter(isResolved);
       const profit = round2(resolved.reduce((s, b) => s + b.profit, 0));
       const staked = round2(resolved.reduce((s, b) => s + b.stake, 0));
@@ -64,7 +66,9 @@ const Bank = (() => {
       const row = {
         key: k,
         startBank: round2(bank),
-        stake: round2(bank * settings.stakePct / 100),
+        // Stake fixada no 1.º dia do mês (não muda se resolveres pendentes do mês anterior depois)
+        stake: frozen[k] ?? computed,
+        frozen: frozen[k] != null,
         n: list.length,
         resolved: resolved.length,
         pending: list.length - resolved.length,
@@ -79,6 +83,23 @@ const Bank = (() => {
       bank += profit;
     }
     return rows;
+  }
+
+  /** Lucro em unidades: cada aposta dividida pela stake (1u) do seu mês. */
+  function unitsProfit(bets, rows) {
+    const unit = Object.fromEntries(rows.map((r) => [r.key, r.stake]));
+    return bets.filter(isResolved).reduce((s, b) => s + (unit[monthKey(b.date)] ? b.profit / unit[monthKey(b.date)] : 0), 0);
+  }
+
+  /** Queda da banca desde o ponto mais alto: máxima de sempre e atual. */
+  function drawdown(bets, settings) {
+    let bank = settings.initialBank, peak = bank, max = 0, maxPct = 0;
+    sortChrono(bets).filter(isResolved).forEach((b) => {
+      bank += b.profit;
+      peak = Math.max(peak, bank);
+      if (peak - bank > max) { max = peak - bank; maxPct = (peak - bank) / peak; }
+    });
+    return { max: round2(max), maxPct, cur: round2(peak - bank), curPct: peak ? (peak - bank) / peak : 0, peak: round2(peak) };
   }
 
   /** Stake de referência (1u) para a data indicada. */
@@ -174,7 +195,7 @@ const Bank = (() => {
 
   return {
     round2, monthKey, STATUS_LABEL, calcProfit, isResolved, isWin, isLoss,
-    sortChrono, monthly, stakeFor, summary, bankSeries, streaks, sideOf,
+    sortChrono, monthly, stakeFor, summary, unitsProfit, drawdown, bankSeries, streaks, sideOf,
     groupStats, oddsStats
   };
 })();

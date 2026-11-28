@@ -14,7 +14,7 @@ const Insights = (() => {
   const uTxt = (v) => (v > 0 ? '+' : '') + v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + 'u';
   const eurTxt = (v) => v.toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
 
-  /** Taxa de acerto necessária para não perder (média de 1/odd) nas apostas com green/red. */
+  /** Taxa de acerto necessária para não perder (média de 1/odd) nas apostas ganhas/perdidas. */
   function breakEven(bets) {
     const wl = bets.filter((b) => Bank.isWin(b) || Bank.isLoss(b));
     return wl.length ? wl.reduce((s, b) => s + 1 / b.odd, 0) / wl.length : 0;
@@ -141,7 +141,7 @@ const Insights = (() => {
       tips.push({ type: 'warn', text: `A banca chegou a cair ${eurTxt(dd.value)} (${pctTxt(dd.pct)}) desde o ponto mais alto do mês. Regra para ${next}: se a banca cair 15% desde o pico, para um ou dois dias antes de continuar.` });
     }
     if (st.bestL >= 6) {
-      tips.push({ type: 'info', text: `A pior série foi de ${st.bestL} reds seguidos. É normal acontecer; o importante é não aumentar a stake para recuperar.` });
+      tips.push({ type: 'info', text: `A pior série foi de ${st.bestL} perdidas seguidas. É normal acontecer; o importante é não aumentar a stake para recuperar.` });
     }
 
     tips.push({ type: 'info', text: `Em ${next}, 1u = ${eurTxt(nextStake)} (${settings.stakePct}% de ${eurTxt(row.endBank)})${row.pending ? ', valor provisório até resolveres as pendentes' : ''}.` });

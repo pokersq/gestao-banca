@@ -75,12 +75,27 @@ const Sync = (() => {
     return r.json();
   }
 
-  async function currentSha(cfg) {
+  /** Versão do GitHub em que este dispositivo se baseou (updatedAt). */
+  const BASE_KEY = 'gestaoBanca.base';
+  const getBase = () => +(localStorage.getItem(BASE_KEY) || 0);
+  const setBase = (t) => localStorage.setItem(BASE_KEY, String(t || 0));
+
+  /** sha atual do ficheiro e a data (updatedAt) da versão que lá está. */
+  async function currentRemote(cfg) {
     const r = await api(cfg, `/contents/${FILE}?ref=${encodeURIComponent(cfg.branch)}`);
-    if (r.status === 404) return null;
+    if (r.status === 404) return { sha: null, updatedAt: 0 };
     if (!r.ok) throw new Error(apiError(r));
-    return (await r.json()).sha;
+    const j = await r.json();
+    let updatedAt = 0;
+    try {
+      const payload = JSON.parse(atob((j.content || '').replace(/\s/g, '')));
+      const data = await Vault.decryptWithKey(payload, vault.keyB64);
+      updatedAt = data.format === 2 ? data.updatedAt || 0 : 0;
+    } catch { /* ficheiro grande (sem content) ou cifrado com outra palavra-passe */ }
+    return { sha: j.sha, updatedAt };
   }
+
+  class ConflictError extends Error {}
 
   /** Cifra o estado atual e grava-o no repositório. */
   async function push() {
@@ -97,13 +112,16 @@ const Sync = (() => {
     const when = new Date().toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const sha = await currentSha(cfg);
+      const remote = await currentRemote(cfg);
+      // Outro dispositivo gravou uma versão mais recente desde que esta foi carregada: não escrever por cima
+      if (remote.updatedAt > getBase() && remote.updatedAt !== body.updatedAt) throw new ConflictError();
+      const sha = remote.sha;
       const r = await api(cfg, `/contents/${FILE}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: `Atualizar apostas (${when})`, content, branch: cfg.branch, ...(sha ? { sha } : {}) })
       });
-      if (r.ok) return;
+      if (r.ok) { setBase(body.updatedAt); return; }
       if ((r.status === 409 || r.status === 422) && attempt === 0) continue; // sha mudou entretanto
       throw new Error(apiError(r));
     }
@@ -122,7 +140,9 @@ const Sync = (() => {
     } catch (e) {
       console.warn('Sincronização falhou:', e);
       const offline = !navigator.onLine || e instanceof TypeError; // TypeError = pedido não chegou ao GitHub
-      setStatus('error', offline ? 'sem ligação — grava sozinho quando voltares a ter rede' : e.message);
+      setStatus('error', e instanceof ConflictError
+        ? 'o GitHub tem uma versão mais recente, gravada noutro dispositivo. Fecha e volta a abrir a app para escolheres qual manter'
+        : offline ? 'sem ligação — grava sozinho quando voltares a ter rede' : e.message);
     } finally {
       busy = false;
       if (again) { again = false; run(); }
@@ -149,5 +169,5 @@ const Sync = (() => {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
   window.addEventListener('online', flush);
 
-  return { refreshStatus, config, setConfig, clearConfig, setKey, hasKey, enabled, isDirty, test, fetchRemote, schedule, flush, run, onStatus, getStatus };
+  return { getBase, setBase, refreshStatus, config, setConfig, clearConfig, setKey, hasKey, enabled, isDirty, test, fetchRemote, schedule, flush, run, onStatus, getStatus };
 })();

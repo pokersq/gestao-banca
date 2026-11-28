@@ -123,12 +123,12 @@ const Charts = (() => {
     });
   }
 
-  /** Doughnut com greens / reds / nulas. */
+  /** Doughnut com ganhas / perdidas / nulas. */
   function results(s) {
     draw('chartResults', {
       type: 'doughnut',
       data: {
-        labels: ['Greens', 'Reds', 'Nulas'],
+        labels: ['Ganhas', 'Perdidas', 'Nulas'],
         datasets: [{
           data: [s.wins, s.losses, s.voids],
           backgroundColor: [C.pos, C.neg, C.void],

@@ -32,12 +32,21 @@ function startApp() {
 
   /* ---------- Toast & modal ---------- */
   let toastTimer;
-  function toast(msg, type = 'ok') {
+  /** Aviso no fundo do ecrã. action = { label, fn } acrescenta um botão (ex.: Desfazer). */
+  function toast(msg, type = 'ok', action = null) {
     const t = $('#toast');
     t.textContent = msg;
+    if (action) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'toast-action';
+      b.textContent = action.label;
+      b.onclick = () => { clearTimeout(toastTimer); t.classList.remove('show'); action.fn(); };
+      t.appendChild(b);
+    }
     t.className = `toast show ${type}`;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+    toastTimer = setTimeout(() => t.classList.remove('show'), action ? 7000 : 2600);
   }
 
   function confirmDialog(title, text, yesLabel = 'Confirmar') {
@@ -70,7 +79,16 @@ function startApp() {
   });
 
   /* ---------- Render geral ---------- */
+  /** No primeiro uso de cada mês, fixa a stake desse mês (não muda com pendentes do mês anterior). */
+  function freezeStake() {
+    const rows = Bank.monthly(S.bets, S.settings);
+    const cur = rows[rows.length - 1];
+    if (cur.frozen) return;
+    Store.setSettings({ frozenStakes: { ...(S.settings.frozenStakes || {}), [cur.key]: cur.stake } });
+  }
+
   function render() {
+    freezeStake();
     const rows = Bank.monthly(S.bets, S.settings);
     const cur = rows[rows.length - 1];
     const sum = Bank.summary(S.bets);
@@ -100,15 +118,19 @@ function startApp() {
     renderReportBanner(rows);
     const st = Bank.streaks(S.bets);
     const growth = (bank - S.settings.initialBank) / S.settings.initialBank;
+    const units = Bank.unitsProfit(S.bets, rows);
+    const curUnits = cur.stake ? cur.profit / cur.stake : 0;
+    const dd = Bank.drawdown(S.bets, S.settings);
+    const seq = st.curType ? ` · seq. ${st.cur}${st.curType === 'W' ? 'G' : 'P'}` : '';
     const kpis = [
       { label: 'Banca atual', value: eur(bank), sub: `${signed(sum.profit)} (${pct(growth)}) desde o início`, cls: 'highlight', valCls: '' },
-      { label: 'Lucro total', value: signed(sum.profit), sub: `${eur(sum.staked)} apostados`, valCls: cls(sum.profit), glow: sum.profit >= 0 ? 'rgba(34,197,94,.2)' : 'rgba(244,63,94,.2)' },
+      { label: 'Lucro total', value: signed(sum.profit), sub: `${fmtU(units)} · ${eur(sum.staked)} apostados`, valCls: cls(sum.profit), glow: sum.profit >= 0 ? 'rgba(34,197,94,.2)' : 'rgba(244,63,94,.2)' },
       { label: 'ROI / Yield', value: pct(sum.roi, 2), sub: `Odd média ${sum.avgOdd.toFixed(2)}`, valCls: cls(sum.roi) },
-      { label: 'Taxa de acerto', value: pct(sum.hitRate), sub: `${sum.wins} greens · ${sum.losses} reds · ${sum.voids} nulas`, glow: 'rgba(34,211,238,.2)' },
-      { label: `Stake de ${monthName(cur.key).split(' ')[0]}`, value: eur(cur.stake), sub: `${S.settings.stakePct}% de ${eur(cur.startBank)}` },
-      { label: 'Mês atual', value: signed(cur.profit), sub: `${cur.n} apostas · ROI ${pct(cur.roi)}`, valCls: cls(cur.profit) },
+      { label: 'Taxa de acerto', value: pct(sum.hitRate), sub: `${sum.wins}G · ${sum.losses}P · ${sum.voids}N${seq}`, glow: 'rgba(34,211,238,.2)' },
+      { label: `Stake de ${monthName(cur.key).split(' ')[0]}`, value: eur(cur.stake), sub: cur.frozen ? 'fixada no início do mês' : `${S.settings.stakePct}% de ${eur(cur.startBank)}` },
+      { label: 'Mês atual', value: signed(cur.profit), sub: `${fmtU(curUnits)} · ${cur.n} apostas · ROI ${pct(cur.roi)}`, valCls: cls(cur.profit) },
       { label: 'Pendentes', value: sum.pendingCount, sub: `${eur(sum.pendingStake)} em jogo`, glow: 'rgba(245,158,11,.2)' },
-      { label: 'Sequência', value: st.curType ? `${st.cur}${st.curType === 'W' ? 'G' : 'R'}` : '—', sub: `Máx: ${st.bestW} greens · ${st.bestL} reds`, valCls: st.curType === 'W' ? 'pos' : st.curType === 'L' ? 'neg' : '' }
+      { label: 'Queda desde o pico', value: dd.cur ? `−${eur(dd.cur)}` : '0,00 €', sub: `${pct(dd.curPct)} abaixo de ${eur(dd.peak)} · máx. −${eur(dd.max)} (${pct(dd.maxPct)})`, valCls: dd.curPct >= 0.15 ? 'neg' : '', glow: 'rgba(244,63,94,.15)' }
     ];
     $('#kpis').innerHTML = kpis.map((k) => `
       <div class="kpi ${k.cls || ''}" style="${k.glow ? `--glow:${k.glow}` : ''}">
@@ -370,7 +392,7 @@ function startApp() {
     return hit ? hit.value : value.trim();
   }
 
-  function makeCombo(input, { source, hint, next }) {
+  function makeCombo(input, { source, hint, next, newLabel }) {
     const wrap = document.createElement('div');
     wrap.className = 'combo';
     input.parentNode.insertBefore(wrap, input);
@@ -388,9 +410,17 @@ function startApp() {
       items = source(input.value).slice(0, 8);
       // Não sugerir o próprio valor quando já está escrito igual
       if (items.length === 1 && items[0].value === input.value) items = [];
+      // Nome ainda nunca usado (nem com outra grafia): mostra que vai ser criado
+      const typed = input.value.trim();
+      if (newLabel && typed && !source('').some((u) => norm(u.value) === norm(typed))) {
+        items.push({ value: typed, isNew: true });
+      }
       active = -1;
-      list.innerHTML = items.map((u, i) => `
-        <button type="button" class="combo-item" data-i="${i}" tabindex="-1">
+      list.innerHTML = items.map((u, i) => u.isNew
+        ? `<button type="button" class="combo-item combo-new" data-i="${i}" tabindex="-1">
+            <span>＋ ${newLabel}: «${esc(u.value)}»</span><small>ainda não usado</small>
+          </button>`
+        : `<button type="button" class="combo-item" data-i="${i}" tabindex="-1">
           <span>${esc(u.value)}</span>${hint ? `<small>${esc(hint(u))}</small>` : ''}
         </button>`).join('');
       list.hidden = !items.length;
@@ -436,8 +466,9 @@ function startApp() {
 
   makeCombo($('#iComp'), {
     source: (q) => rank(compUsage(), q),
-    hint: (u) => `${u.n} apostas`,
-    next: '#iHome'
+    hint: (u) => `${u.n} aposta${u.n === 1 ? '' : 's'}`,
+    next: '#iHome',
+    newLabel: 'Nova competição'
   });
 
   // Equipas: as da competição escolhida aparecem primeiro
@@ -447,13 +478,14 @@ function startApp() {
     return rank(teamUsage().filter((u) => u.value !== other), q, (u) => (comp && u.comps.has(comp) ? 0.5 : 0));
   };
   const teamHint = (u) => [...u.comps].slice(0, 2).join(' · ');
-  makeCombo($('#iHome'), { source: teamSource('#iAway'), hint: teamHint, next: '#iAway' });
-  makeCombo($('#iAway'), { source: teamSource('#iHome'), hint: teamHint, next: '#iMarket' });
+  makeCombo($('#iHome'), { source: teamSource('#iAway'), hint: teamHint, next: '#iAway', newLabel: 'Nova equipa' });
+  makeCombo($('#iAway'), { source: teamSource('#iHome'), hint: teamHint, next: '#iMarket', newLabel: 'Nova equipa' });
 
   makeCombo($('#iMarket'), {
     source: (q) => rank(marketUsage(), q),
     hint: (u) => `${u.n}×`,
-    next: '#iOdd'
+    next: '#iOdd',
+    newLabel: 'Novo mercado'
   });
 
   function fillDatalists() { /* sugestões calculadas na hora pelos seletores */ }
@@ -538,10 +570,10 @@ function startApp() {
           <span>Lucro pot. <strong class="pos">${signed(Bank.round2(b.stake * (b.odd - 1)))}</strong></span>
         </div>
         <div class="p-actions">
-          <button class="btn btn-won" data-resolve="${b.id}" data-s="won">✓ Green</button>
-          <button class="btn btn-lost" data-resolve="${b.id}" data-s="lost">✕ Red</button>
+          <button class="btn btn-won" data-resolve="${b.id}" data-s="won">✓ Ganha</button>
+          <button class="btn btn-lost" data-resolve="${b.id}" data-s="lost">✕ Perdida</button>
           <button class="btn btn-void" data-resolve="${b.id}" data-s="void">○ Nula</button>
-          <button class="icon-btn" data-edit="${b.id}" title="Editar (½ green, ½ red…)">✎</button>
+          <button class="icon-btn" data-edit="${b.id}" title="Editar (½ ganha, ½ perdida…)">✎</button>
         </div>
       </div>`).join('');
   }
@@ -551,8 +583,12 @@ function startApp() {
     if (!r) return;
     const b = S.bets.find((x) => x.id === +r.dataset.resolve);
     const status = r.dataset.s;
+    const before = { status: b.status, profit: b.profit, manual: b.manual };
     Store.updateBet(b.id, { status, profit: Bank.calcProfit(b.stake, b.odd, status) });
-    toast(`${b.home} vs ${b.away}: ${Bank.STATUS_LABEL[status]} (${signed(Bank.calcProfit(b.stake, b.odd, status))})`, status === 'lost' ? 'err' : 'ok');
+    toast(`${b.home} vs ${b.away}: ${Bank.STATUS_LABEL[status]} (${signed(Bank.calcProfit(b.stake, b.odd, status))})`, status === 'lost' ? 'err' : 'ok', {
+      label: 'Desfazer',
+      fn: () => { Store.updateBet(b.id, before); toast(`${b.home} vs ${b.away}: voltou a pendente`); render(); }
+    });
     render();
   });
 
@@ -597,7 +633,7 @@ function startApp() {
 
     const cols = [
       ['name', { market: 'Mercado', competition: 'Competição', team: 'Equipa', side: 'Lado' }[statsGroup], false],
-      ['n', 'Apostas', true], ['wins', 'G', true], ['losses', 'R', true], ['voids', 'N', true],
+      ['n', 'Apostas', true], ['wins', 'G', true], ['losses', 'P', true], ['voids', 'N', true],
       ['hitRate', 'Acerto', false], ['avgOdd', 'Odd média', true], ['staked', 'Apostado', true],
       ['profit', 'Lucro', true], ['roi', 'ROI', true]
     ];
@@ -701,9 +737,9 @@ function startApp() {
         ${kpi('Lucro', signed(row.profit), `${fmtU(R.units)} ${delta(row.profit, prev && prev.profit, eur)}`, cls(row.profit))}
         ${kpi('ROI', pct(row.roi), delta(row.roi, prev ? prev.roi : R.avgRoi, ppTxt), cls(row.roi))}
         ${kpi('Acerto', pct(row.hitRate), `precisavas de ${pct(R.breakEven)} para não perder`, hitCls)}
-        ${kpi('Banca', `${eur(row.startBank)} → ${eur(row.endBank)}`, `${row.n} apostas · ${row.wins}G ${row.losses}R ${row.voids}N`)}
+        ${kpi('Banca', `${eur(row.startBank)} → ${eur(row.endBank)}`, `${row.n} apostas · ${row.wins}G ${row.losses}P ${row.voids}N`)}
         ${kpi('Maior queda', R.drawdown.value ? `−${eur(R.drawdown.value)}` : '—', R.drawdown.value ? `${pct(R.drawdown.pct)} desde o pico do mês` : 'a banca nunca desceu do máximo', R.drawdown.pct >= 0.15 ? 'neg' : '')}
-        ${kpi('Sequências', `${R.streaks.bestW}G · ${R.streaks.bestL}R`, 'maior série de greens · de reds')}
+        ${kpi('Sequências', `${R.streaks.bestW}G · ${R.streaks.bestL}P`, 'maior série de ganhas · de perdidas')}
       </div>
       <div class="r-cols">
         <div><h4 class="r-h pos">▲ O que correu melhor</h4>${groupList(R.best, 'Nenhum grupo com lucro e pelo menos 5 apostas.')}</div>
@@ -723,7 +759,7 @@ function startApp() {
     $('#monthCards').innerHTML = [...rows].reverse().map((r) => `
       <div class="month-card ${r.key === curKey ? 'current' : ''}">
         <h4>${monthName(r.key)} ${r.key === curKey ? '<span class="badge pending">Atual</span>' : ''}</h4>
-        <div class="m-profit ${cls(r.profit)}">${signed(r.profit)}</div>
+        <div class="m-profit ${cls(r.profit)}">${signed(r.profit)} <small class="m-units">${r.stake ? fmtU(r.profit / r.stake) : ''}</small></div>
         <div class="m-row"><span>Banca inicial</span><strong>${eur(r.startBank)}</strong></div>
         <div class="m-row"><span>Stake (1u)</span><strong class="accent">${eur(r.stake)}</strong></div>
         <div class="m-row"><span>Apostas</span><strong>${r.n}${r.pending ? ` (${r.pending} pend.)` : ''}</strong></div>
@@ -738,7 +774,7 @@ function startApp() {
     $('#monthTable').innerHTML = `
       <thead><tr>
         <th>Mês</th><th class="num">Banca inicial</th><th class="num">Stake</th><th class="num">Apostas</th>
-        <th class="num">G / R / N</th><th class="num">Acerto</th><th class="num">Apostado</th>
+        <th class="num">G / P / N</th><th class="num">Acerto</th><th class="num">Apostado</th>
         <th class="num">Lucro</th><th class="num">ROI</th><th class="num">Banca final</th>
       </tr></thead>
       <tbody>${rows.map((r) => `
@@ -774,7 +810,8 @@ function startApp() {
     e.preventDefault();
     const initialBank = +$('#sBank').value, stakePct = +$('#sPct').value;
     if (!(initialBank > 0) || !(stakePct > 0)) { toast('Valores inválidos', 'err'); return; }
-    Store.setSettings({ initialBank, stakePct });
+    // Novos parâmetros: a stake do mês atual volta a ser calculada (e fixada) com eles
+    Store.setSettings({ initialBank, stakePct, frozenStakes: {} });
     toast('Definições guardadas ✓');
     render();
   });
@@ -925,4 +962,5 @@ function startApp() {
   const fromHash = () => { const h = location.hash.slice(1); return $(`#view-${h}`) ? h : 'dashboard'; };
   window.addEventListener('hashchange', () => go(fromHash()));
   go(fromHash());
+  if (window.OFFLINE) toast('Sem rede: a mostrar os dados guardados neste dispositivo', 'err');
 }
