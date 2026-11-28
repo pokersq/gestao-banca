@@ -50,5 +50,16 @@ const Vault = (() => {
     return decryptWith(payload, key);
   }
 
-  return { encrypt, decrypt, decryptWithKey };
+  /**
+   * Cifra com uma chave já derivada (mesmo salt/iterações → a palavra-passe continua igual).
+   * Evita repetir o PBKDF2 (lento) a cada gravação.
+   */
+  async function encryptWithKey(obj, keyB64, salt, iter) {
+    const key = await crypto.subtle.importKey('raw', fromB64(keyB64), 'AES-GCM', false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
+    return { v: 1, kdf: 'PBKDF2-SHA256', iter, salt, iv: toB64(iv), ct: toB64(ct) };
+  }
+
+  return { encrypt, decrypt, decryptWithKey, encryptWithKey };
 })();

@@ -53,6 +53,7 @@
 
     <!-- ===== Main ===== -->
     <main class="main">
+      <button class="sync-pill off" id="syncPill" hidden><span class="dot"></span><span id="syncPillText"></span></button>
       <!-- DASHBOARD -->
       <section class="view active" id="view-dashboard">
         <header class="view-header">
@@ -287,6 +288,37 @@
             </div>
           </div>
 
+          <div class="card card-wide" id="syncCard" hidden>
+            <h3>☁ Gravação automática no GitHub</h3>
+            <p class="sync-state off" id="syncState"></p>
+
+            <div id="syncConnected" hidden>
+              <p class="muted small">Ligado a <strong id="syncRepo"></strong>. Cada aposta que registas ou alteras é cifrada neste dispositivo e gravada no repositório poucos segundos depois. O GitHub guarda o histórico de todas as versões.</p>
+              <div class="form-actions" style="justify-content:flex-start">
+                <button class="btn btn-primary btn-sm" type="button" id="ghSyncNow">⟳ Gravar agora</button>
+                <button class="btn btn-ghost btn-sm" type="button" id="ghDisconnect">Desligar</button>
+              </div>
+            </div>
+
+            <form class="form" id="syncSetup" autocomplete="off">
+              <p class="muted small">Para as apostas ficarem guardadas na nuvem (e não só neste telemóvel), liga o site ao teu repositório com um token do GitHub:</p>
+              <ol class="steps">
+                <li>Abre <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Fine-grained token</a>.</li>
+                <li><strong>Token name:</strong> gestao-banca · <strong>Expiration:</strong> a que preferires (ex.: 1 ano).</li>
+                <li><strong>Repository access:</strong> Only select repositories → <strong>gestao-banca</strong>.</li>
+                <li><strong>Permissions → Repository permissions → Contents:</strong> Read and write.</li>
+                <li>Carrega em <strong>Generate token</strong>, copia-o e cola-o aqui em baixo.</li>
+              </ol>
+              <div class="form-grid">
+                <label>Utilizador GitHub<input type="text" id="ghOwner" value="pokersq" required autocapitalize="off" spellcheck="false"></label>
+                <label>Repositório<input type="text" id="ghRepo" value="gestao-banca" required autocapitalize="off" spellcheck="false"></label>
+                <label class="span-2">Token<input type="password" id="ghToken" required placeholder="github_pat_…" autocomplete="off" spellcheck="false"></label>
+              </div>
+              <p class="muted small" style="margin-top:10px">O token fica guardado só neste dispositivo e só dá acesso a este repositório. Os dados são sempre gravados cifrados com a tua palavra-passe.</p>
+              <div class="form-actions"><button class="btn btn-primary" type="submit" id="ghConnect">Ligar</button></div>
+            </form>
+          </div>
+
           <form class="card form card-wide" id="publishForm" autocomplete="off">
             <h3>Publicar dados cifrados</h3>
             <p class="muted small">Gera o ficheiro <code>data.enc.json</code> com todas as apostas atuais, cifradas com AES-256. É este ficheiro que vai para o GitHub Pages: sem a palavra-passe ninguém consegue ler as apostas. Guarda-o na pasta do site, por cima do anterior.</p>
@@ -317,13 +349,16 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
+          integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4"
+          crossorigin="anonymous"></script>
   <!-- js/data.js só existe no computador (não é publicado). Online, os dados vêm de data.enc.json -->
   <script src="js/data.js"></script>
   <script src="js/crypto.js"></script>
   <script src="js/bank.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/charts.js"></script>
+  <script src="js/sync.js"></script>
   <script src="js/app.js"></script>
   <script src="js/boot.js"></script>
 </body>

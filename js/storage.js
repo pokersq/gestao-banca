@@ -68,7 +68,38 @@ const Store = (() => {
     return { ...old, seedVersion: SEED_VERSION, bets, nextId: bets.length + 1 };
   }
 
-  function load() {
+  function readLocal() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(KEY));
+      return validate(parsed) ? parsed : null;
+    } catch { return null; }
+  }
+
+  /**
+   * Carrega os dados.
+   * remote = { updatedAt, state } quando os dados vêm sincronizados do GitHub:
+   * fica a versão mais recente (a do dispositivo, se tiver alterações por gravar).
+   */
+  function load(remote) {
+    if (remote) {
+      const local = readLocal();
+      if (!local || (remote.updatedAt || 0) > (local.updatedAt || 0)) {
+        const bets = remote.state.bets || [];
+        state = {
+          version: 1,
+          seedVersion: local ? local.seedVersion : null,
+          settings: remote.state.settings,
+          bets,
+          nextId: Math.max(remote.state.nextId || 0, ...bets.map((b) => b.id + 1), 1),
+          updatedAt: remote.updatedAt
+        };
+        save();
+      } else {
+        state = local;
+      }
+      return state;
+    }
+
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
@@ -97,27 +128,36 @@ const Store = (() => {
 
   const get = () => state;
 
+  /* Alterações feitas pelo utilizador: marcam a hora e avisam quem está à escuta (sincronização). */
+  const listeners = [];
+  const onCommit = (fn) => listeners.push(fn);
+  function commit() {
+    state.updatedAt = Date.now();
+    save();
+    listeners.forEach((fn) => fn(state));
+  }
+
   function addBet(bet) {
     bet.id = state.nextId++;
     state.bets.push(bet);
-    save();
+    commit();
     return bet;
   }
 
   function updateBet(id, patch) {
     const b = state.bets.find((x) => x.id === id);
-    if (b) { Object.assign(b, patch); save(); }
+    if (b) { Object.assign(b, patch); commit(); }
     return b;
   }
 
   function deleteBet(id) {
     state.bets = state.bets.filter((x) => x.id !== id);
-    save();
+    commit();
   }
 
   function setSettings(s) {
     state.settings = { ...state.settings, ...s };
-    save();
+    commit();
   }
 
   function exportJSON() {
@@ -140,7 +180,7 @@ const Store = (() => {
           if (!validate(obj)) throw new Error('Ficheiro inválido');
           obj.nextId = Math.max(0, ...obj.bets.map((b) => b.id)) + 1;
           state = obj;
-          save();
+          commit();
           resolve(state);
         } catch (e) { reject(e); }
       };
@@ -151,7 +191,7 @@ const Store = (() => {
 
   function reset() {
     state = freshState();
-    save();
+    commit();
     return state;
   }
 
@@ -166,5 +206,5 @@ const Store = (() => {
   /** Apaga os dados guardados neste browser. */
   function clearLocal() { localStorage.removeItem(KEY); state = null; }
 
-  return { load, save, get, toSeedRows, clearLocal, addBet, updateBet, deleteBet, setSettings, exportJSON, importJSON, reset };
+  return { load, save, get, onCommit, toSeedRows, clearLocal, addBet, updateBet, deleteBet, setSettings, exportJSON, importJSON, reset };
 })();

@@ -21,7 +21,7 @@ function startApp() {
   const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const badge = (s) => `<span class="badge ${s}">${Bank.STATUS_LABEL[s]}</span>`;
 
-  let S = Store.load();
+  let S = Store.load(window.REMOTE);
 
   /* ---------- Toast & modal ---------- */
   let toastTimer;
@@ -595,11 +595,92 @@ function startApp() {
 
   $('#btnLock').hidden = !window.PUBLISHED;
   $('#btnLock').addEventListener('click', async () => {
-    const ok = await confirmDialog('Bloquear e apagar deste dispositivo?', 'A chave e as apostas guardadas neste browser são apagadas. Apostas registadas aqui que ainda não foram publicadas perdem-se — exporta um backup antes, se for o caso.', 'Bloquear');
+    const pending = Sync.isDirty();
+    const ok = await confirmDialog('Bloquear e apagar deste dispositivo?',
+      'A chave, o token do GitHub e as apostas guardadas neste browser são apagados.' +
+      (pending ? ' ATENÇÃO: há alterações que ainda não foram gravadas no GitHub e vão perder-se.' : ' Tudo o que está gravado no GitHub mantém-se.'),
+      'Bloquear');
     if (!ok) return;
     Boot.forget();
     location.reload();
   });
+
+  /* ---------- Sincronização com o GitHub ---------- */
+  // Online (dados cifrados) a sincronização substitui o "Publicar" e o "Repor dados originais"
+  $('#syncCard').hidden = !window.PUBLISHED;
+  $('#publishForm').hidden = !!window.PUBLISHED;
+  $('#btnReset').hidden = !!window.PUBLISHED;
+
+  Store.onCommit(() => Sync.schedule());
+
+  const SYNC_TEXT = {
+    off: ['off', 'Sincronização desligada — os dados ficam só neste dispositivo'],
+    pending: ['pending', 'Alterações por gravar…'],
+    saving: ['saving', 'A gravar no GitHub…'],
+    ok: ['ok', 'Gravado no GitHub'],
+    error: ['error', 'Erro ao gravar']
+  };
+
+  function renderSyncStatus(st) {
+    const [cl, txt] = SYNC_TEXT[st.state];
+    const time = st.state === 'ok' && st.at ? ` às ${st.at.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}` : st.state === 'ok' ? ' (sincronizado)' : '';
+    const full = txt + time + (st.state === 'error' && st.msg ? `: ${st.msg}` : '');
+    const pill = $('#syncPill');
+    pill.hidden = !window.PUBLISHED;
+    pill.className = `sync-pill ${cl}`;
+    pill.title = full;
+    $('#syncPillText').textContent = { off: 'Só local', pending: 'Por gravar', saving: 'A gravar…', ok: 'Gravado', error: 'Erro' }[st.state];
+    $('#syncState').className = `sync-state ${cl}`;
+    $('#syncState').textContent = full;
+    if (st.state === 'error') toast('⚠ ' + full, 'err');
+  }
+
+  function renderSyncForm() {
+    const cfg = Sync.config();
+    $('#syncConnected').hidden = !cfg;
+    $('#syncSetup').hidden = !!cfg;
+    if (cfg) $('#syncRepo').textContent = `${cfg.owner}/${cfg.repo} (${cfg.branch})`;
+  }
+
+  $('#syncPill').addEventListener('click', () => go('settings'));
+
+  $('#syncSetup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cfg = {
+      owner: $('#ghOwner').value.trim(),
+      repo: $('#ghRepo').value.trim(),
+      token: $('#ghToken').value.trim()
+    };
+    const btn = $('#ghConnect');
+    btn.disabled = true; btn.textContent = 'A ligar…';
+    try {
+      cfg.branch = await Sync.test(cfg);
+      Sync.setConfig(cfg);
+      $('#ghToken').value = '';
+      renderSyncForm();
+      await Sync.run(); // primeira gravação: passa a haver cópia na nuvem
+      if (Sync.getStatus().state === 'ok') toast('Sincronização ligada ✓ — dados gravados no GitHub');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally { btn.disabled = false; btn.textContent = 'Ligar'; }
+  });
+
+  $('#ghSyncNow').addEventListener('click', () => Sync.run());
+
+  $('#ghDisconnect').addEventListener('click', async () => {
+    const ok = await confirmDialog('Desligar a sincronização?', 'O token é apagado deste dispositivo. As apostas passam a ficar só aqui até voltares a ligar.', 'Desligar');
+    if (!ok) return;
+    Sync.clearConfig();
+    renderSyncForm();
+  });
+
+  if (window.PUBLISHED) {
+    renderSyncForm();
+    Sync.refreshStatus();
+    Sync.onStatus(renderSyncStatus);
+    // Alterações feitas sem rede (ou antes de ligar a sincronização) → grava agora
+    if (Sync.enabled() && Sync.isDirty()) Sync.run();
+  }
 
   /* ---------- Arranque ---------- */
   if (!Charts.available) console.warn('Chart.js não carregou (sem internet?) — gráficos desativados.');
