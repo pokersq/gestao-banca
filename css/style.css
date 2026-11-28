@@ -323,6 +323,52 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.8); }
 .month-card .m-row strong { color: var(--text); }
 .month-card.current { border-color: rgba(124, 92, 255, .6); box-shadow: 0 0 0 1px rgba(124, 92, 255, .3), var(--shadow); }
 
+/* ===== Relatório mensal ===== */
+.report-banner {
+  display: flex; align-items: center; gap: 14px; width: 100%; margin-bottom: 18px; padding: 14px 18px;
+  border-radius: var(--radius); border: 1px solid rgba(124, 92, 255, .5); cursor: pointer; text-align: left;
+  background: linear-gradient(90deg, rgba(124, 92, 255, .22), rgba(34, 211, 238, .10)); color: var(--text); font: inherit;
+}
+.report-banner:hover { border-color: rgba(124, 92, 255, .9); }
+.report-banner .rb-ico { font-size: 24px; }
+.report-banner strong { display: block; font-size: 15px; }
+.report-banner small { color: var(--muted); font-size: 12px; }
+.report-banner .rb-go { margin-left: auto; color: var(--accent-2); font-weight: 600; white-space: nowrap; }
+
+.report { margin-bottom: 18px; border-color: rgba(124, 92, 255, .35); }
+.r-note { padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+.r-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 20px; }
+.r-kpi { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.r-kpi > span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.r-kpi strong { font-size: 18px; font-weight: 700; }
+.r-kpi small { font-size: 12px; color: var(--muted); }
+.r-delta { display: block; font-size: 11px; margin-top: 2px; }
+.r-h { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; margin: 18px 0 10px; }
+.r-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.r-cols .r-h { margin-top: 0; }
+.r-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.r-list li { display: grid; grid-template-columns: 82px 1fr auto; grid-template-areas: "dim name num" "dim meta meta"; column-gap: 10px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border); }
+.r-dim { grid-area: dim; font-size: 11px; color: var(--muted); align-self: center; }
+.r-name { grid-area: name; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.r-num { grid-area: num; font-weight: 700; font-size: 14px; }
+.r-meta { grid-area: meta; font-size: 11px; color: var(--muted); }
+.r-small { font-style: normal; font-size: 10px; color: var(--warn); font-weight: 500; }
+.r-disc { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.r-disc strong { color: var(--text); }
+.r-disc li::before { content: '•'; color: var(--accent); margin-right: 8px; }
+.r-tips { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.r-tips li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border); font-size: 13px; line-height: 1.5; }
+.tip-ico { flex: 0 0 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; margin-top: 1px; }
+.tip-good .tip-ico { background: var(--pos-soft); color: var(--pos); }
+.tip-cut .tip-ico { background: var(--neg-soft); color: var(--neg); }
+.tip-warn .tip-ico { background: var(--warn-soft); color: var(--warn); }
+.tip-info .tip-ico { background: rgba(34, 211, 238, .14); color: var(--accent-2); }
+@media (max-width: 760px) {
+  .r-cols { grid-template-columns: 1fr; }
+  .r-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .r-list li { grid-template-columns: 70px 1fr auto; }
+}
+
 /* ---------- Settings ---------- */
 .stack { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
 .file-btn { cursor: pointer; }

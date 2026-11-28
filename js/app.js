@@ -97,6 +97,7 @@ function startApp() {
   /* ---------- Dashboard ---------- */
   function renderDashboard(rows, sum, bank) {
     const cur = rows[rows.length - 1];
+    renderReportBanner(rows);
     const st = Bank.streaks(S.bets);
     const growth = (bank - S.settings.initialBank) / S.settings.initialBank;
     const kpis = [
@@ -619,8 +620,105 @@ function startApp() {
       : `<tbody><tr><td><div class="empty">Sem dados</div></td></tr></tbody>`;
   }
 
+  /* ---------- Relatório mensal ---------- */
+  const SEEN_KEY = 'gestaoBanca.reportSeen';
+  let reportKey = null;
+  const fmtU = (v) => (v > 0 ? '+' : '') + v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + 'u';
+  const monthOnly = (k) => monthName(k).split(' ')[0];
+
+  /** Último mês já terminado com apostas (é o relatório "novo" quando começa um mês). */
+  function lastClosedMonth(rows) {
+    const closed = rows.slice(0, -1).filter((r) => r.n);
+    return closed.length ? closed[closed.length - 1].key : null;
+  }
+
+  function renderReportBanner(rows) {
+    const k = lastClosedMonth(rows);
+    const seen = localStorage.getItem(SEEN_KEY) || '';
+    const show = k && k > seen;
+    $('#reportBanner').hidden = !show;
+    if (show) {
+      const r = rows.find((x) => x.key === k);
+      $('#reportBanner').innerHTML = `<span class="rb-ico">📋</span><span><strong>O relatório de ${monthOnly(k)} está pronto</strong><small>${signed(r.profit)} · ROI ${pct(r.roi)} · dicas para ${monthOnly(rows[rows.length - 1].key)}</small></span><span class="rb-go">Ver →</span>`;
+      $('#reportBanner').dataset.key = k;
+    }
+  }
+
+  $('#reportBanner').addEventListener('click', () => {
+    reportKey = $('#reportBanner').dataset.key;
+    go('monthly');
+    $('#reportCard').scrollIntoView({ behavior: 'smooth' });
+  });
+  $('#reportMonth').addEventListener('input', () => { reportKey = $('#reportMonth').value; renderReport(Bank.monthly(S.bets, S.settings)); });
+
+  function renderReport(rows) {
+    const keys = rows.filter((r) => r.n).map((r) => r.key).reverse();
+    if (!keys.length) { $('#reportCard').hidden = true; return; }
+    $('#reportCard').hidden = false;
+    const curKey = rows[rows.length - 1].key;
+    if (!reportKey || !keys.includes(reportKey)) reportKey = lastClosedMonth(rows) || keys[0];
+    $('#reportMonth').innerHTML = keys.map((k) => `<option value="${k}" ${k === reportKey ? 'selected' : ''}>${monthName(k).replace(/^./, (c) => c.toUpperCase())}${k === curKey ? ' (em curso)' : ''}</option>`).join('');
+
+    const R = Insights.report(S.bets, S.settings, reportKey);
+    if (!R) return;
+    if (reportKey !== curKey && reportKey > (localStorage.getItem(SEEN_KEY) || '')) localStorage.setItem(SEEN_KEY, reportKey);
+
+    const { row, prev } = R;
+    const delta = (cur, old, fmt) => {
+      if (old == null) return '';
+      const d = cur - old;
+      return `<span class="r-delta ${cls(d)}">${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${fmt(Math.abs(d))} vs ${prev ? monthOnly(prev.key).slice(0, 3) : 'média'}</span>`;
+    };
+    const ppTxt = (v) => (v * 100).toLocaleString('pt-PT', { maximumFractionDigits: 1 }) + ' p.p.';
+
+    const notes = [];
+    if (R.inProgress) notes.push(`O mês ainda está a decorrer: o relatório vai-se atualizando.`);
+    if (R.provisional) notes.push(`Há ${row.pending} aposta${row.pending > 1 ? 's' : ''} pendente${row.pending > 1 ? 's' : ''}: os números são provisórios até as resolveres.`);
+
+    const kpi = (label, value, sub = '', vc = '') => `<div class="r-kpi"><span>${label}</span><strong class="${vc}">${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
+    const hitCls = row.hitRate >= R.breakEven ? 'pos' : 'neg';
+
+    const groupList = (list, empty) => list.length
+      ? `<ul class="r-list">${list.map((g) => `
+          <li><span class="r-dim">${g.dim}</span><span class="r-name">${esc(g.name)}${g.n < Insights.MIN_TIP ? ' <em class="r-small">amostra pequena</em>' : ''}</span>
+          <span class="r-num ${cls(g.profit)}">${fmtU(g.units)}</span><span class="r-meta">${g.n} ap. · ROI ${pct(g.roi, 0)}</span></li>`).join('')}</ul>`
+      : `<p class="muted small">${empty}</p>`;
+
+    const disc = [];
+    const uc = R.unitsCmp;
+    if (uc.b.resolved) disc.push(`Apostas acima de 1u: <strong>${uc.b.resolved}</strong>, ROI <strong class="${cls(uc.b.roi)}">${pct(uc.b.roi)}</strong> (as normais: <span class="${cls(uc.a.roi)}">${pct(uc.a.roi)}</span>)`);
+    else disc.push('Todas as apostas foram de 1u ou menos.');
+    const dc = R.dayCmp;
+    if (dc.days) disc.push(`Dias com ${dc.limit}+ apostas: <strong>${dc.days}</strong>, ROI <strong class="${cls(dc.b.roi)}">${pct(dc.b.roi)}</strong> (restantes dias: <span class="${cls(dc.a.roi)}">${pct(dc.a.roi)}</span>)`);
+    if (R.weekday) disc.push(`Melhor dia: <strong>${R.weekday.best.name}</strong> (<span class="${cls(R.weekday.best.roi)}">${pct(R.weekday.best.roi, 0)}</span>) · pior: <strong>${R.weekday.worst.name}</strong> (<span class="${cls(R.weekday.worst.roi)}">${pct(R.weekday.worst.roi, 0)}</span>)`);
+
+    const TIP_ICO = { good: '✓', cut: '✕', warn: '!', info: 'i' };
+    const nextName = R.nextKey ? monthOnly(R.nextKey) : 'o próximo mês';
+
+    $('#reportBody').innerHTML = `
+      ${notes.length ? `<div class="r-note">${notes.join(' ')}</div>` : ''}
+      <div class="r-kpis">
+        ${kpi('Lucro', signed(row.profit), `${fmtU(R.units)} ${delta(row.profit, prev && prev.profit, eur)}`, cls(row.profit))}
+        ${kpi('ROI', pct(row.roi), delta(row.roi, prev ? prev.roi : R.avgRoi, ppTxt), cls(row.roi))}
+        ${kpi('Acerto', pct(row.hitRate), `precisavas de ${pct(R.breakEven)} para não perder`, hitCls)}
+        ${kpi('Banca', `${eur(row.startBank)} → ${eur(row.endBank)}`, `${row.n} apostas · ${row.wins}G ${row.losses}R ${row.voids}N`)}
+        ${kpi('Maior queda', R.drawdown.value ? `−${eur(R.drawdown.value)}` : '—', R.drawdown.value ? `${pct(R.drawdown.pct)} desde o pico do mês` : 'a banca nunca desceu do máximo', R.drawdown.pct >= 0.15 ? 'neg' : '')}
+        ${kpi('Sequências', `${R.streaks.bestW}G · ${R.streaks.bestL}R`, 'maior série de greens · de reds')}
+      </div>
+      <div class="r-cols">
+        <div><h4 class="r-h pos">▲ O que correu melhor</h4>${groupList(R.best, 'Nenhum grupo com lucro e pelo menos 5 apostas.')}</div>
+        <div><h4 class="r-h neg">▼ O que correu pior</h4>${groupList(R.worst, 'Nenhum grupo com prejuízo e pelo menos 5 apostas.')}</div>
+      </div>
+      <h4 class="r-h">Disciplina</h4>
+      <ul class="r-disc">${disc.map((d) => `<li>${d}</li>`).join('')}</ul>
+      <h4 class="r-h accent">💡 Dicas para ${nextName}</h4>
+      <ul class="r-tips">${R.tips.map((t) => `<li class="tip-${t.type}"><span class="tip-ico">${TIP_ICO[t.type]}</span><span>${esc(t.text)}</span></li>`).join('')}</ul>
+      <p class="muted small">As dicas só usam grupos com pelo menos ${Insights.MIN_TIP} apostas. Com menos do que isso, os resultados são sobretudo sorte.</p>`;
+  }
+
   /* ---------- Mensal ---------- */
   function renderMonthly(rows) {
+    renderReport(rows);
     const curKey = rows[rows.length - 1].key;
     $('#monthCards').innerHTML = [...rows].reverse().map((r) => `
       <div class="month-card ${r.key === curKey ? 'current' : ''}">

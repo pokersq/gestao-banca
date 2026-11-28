@@ -64,6 +64,8 @@
           <button class="btn btn-primary" data-goto="new">＋ Nova aposta</button>
         </header>
 
+        <button class="report-banner" id="reportBanner" type="button" hidden></button>
+
         <div class="kpis" id="kpis"></div>
 
         <div class="grid-2">
@@ -244,6 +246,13 @@
             <p class="muted">A stake é atualizada no início de cada mês com base na banca</p>
           </div>
         </header>
+        <div class="card report" id="reportCard">
+          <div class="card-head">
+            <h3>📋 Relatório do mês</h3>
+            <select id="reportMonth" class="select-inline"></select>
+          </div>
+          <div id="reportBody"></div>
+        </div>
         <div class="month-cards" id="monthCards"></div>
         <div class="card">
           <div class="card-head"><h3>Banca inicial vs final</h3></div>
@@ -353,6 +362,7 @@
   <script src="js/data.js"></script>
   <script src="js/crypto.js"></script>
   <script src="js/bank.js"></script>
+  <script src="js/insights.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/sync.js"></script>
