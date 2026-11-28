@@ -1,0 +1,170 @@
+/* =========================================================
+   storage.js — persistência em localStorage + backup JSON
+   ========================================================= */
+const Store = (() => {
+  const KEY = 'gestaoBanca.v1';
+  const DEFAULT_SETTINGS = { initialBank: 100, stakePct: 2 };
+
+  let state = null;
+
+  /** Converte as apostas dos blocos de notas (data.js) para o modelo da app. */
+  function buildSeed(settings) {
+    const bets = SEED_BETS.map(([date, competition, home, away, market, odd, stake, profit, status], i) => {
+      const pending = profit === null;
+      return {
+        id: i + 1,
+        date, competition, home, away, market,
+        odd, stake,
+        profit: pending ? 0 : profit,
+        units: 1,
+        // 9.º campo opcional (dados publicados): estado exato, ex. ½ ganha
+        status: status || (pending ? 'pending' : profit > 0 ? 'won' : profit < 0 ? 'lost' : 'void'),
+        manual: !pending, // valores históricos mantidos tal como registados; pendentes calculam pela odd
+        seed: true
+      };
+    });
+    // Unidades = entrada ÷ stake de referência do mês
+    const rows = Bank.monthly(bets, settings);
+    const stakeByMonth = Object.fromEntries(rows.map((r) => [r.key, r.stake]));
+    bets.forEach((b) => {
+      const ref = stakeByMonth[Bank.monthKey(b.date)];
+      b.units = ref ? Bank.round2(b.stake / ref) : 1;
+    });
+    return bets;
+  }
+
+  function freshState() {
+    const settings = { ...DEFAULT_SETTINGS, ...(window.SEED_SETTINGS || {}) };
+    const bets = buildSeed(settings);
+    return { version: 1, seedVersion: SEED_VERSION, settings, bets, nextId: bets.length + 1 };
+  }
+
+  const betKey = (b) => `${b.date}|${b.home}|${b.away}|${b.market}`.toLowerCase();
+
+  /**
+   * Os blocos de notas foram atualizados (data.js mudou): substitui as apostas
+   * importadas pelas novas, mantendo:
+   *  - as apostas registadas no site (que não vieram dos blocos de notas);
+   *  - resultados marcados no site para apostas que nos blocos ainda estão pendentes.
+   * Apostas do site que agora também existem nos blocos de notas não são duplicadas.
+   */
+  function syncSeed(old) {
+    const legacy = !old.seedVersion; // versão inicial: não havia marca "seed"
+    const isOldSeed = (b) => b.seed || (legacy && b.manual === true && b.id <= 578);
+    const oldByKey = new Map(old.bets.map((b) => [betKey(b), b]));
+
+    const seed = buildSeed(old.settings);
+    const seedKeys = new Set(seed.map(betKey));
+
+    seed.forEach((b) => {
+      const prev = oldByKey.get(betKey(b));
+      if (b.status === 'pending' && prev && prev.status !== 'pending') {
+        Object.assign(b, { status: prev.status, profit: prev.profit, manual: prev.manual });
+      }
+    });
+
+    const own = old.bets.filter((b) => !isOldSeed(b) && !seedKeys.has(betKey(b)));
+    const bets = [...seed, ...own.map((b, i) => ({ ...b, id: seed.length + i + 1, seed: false }))];
+    return { ...old, seedVersion: SEED_VERSION, bets, nextId: bets.length + 1 };
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (validate(parsed)) {
+          state = parsed.seedVersion === SEED_VERSION ? parsed : syncSeed(parsed);
+          if (state !== parsed) save();
+          return state;
+        }
+      }
+    } catch (e) { console.warn('Erro a ler dados guardados:', e); }
+    state = freshState();
+    save();
+    return state;
+  }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { console.error('Erro a guardar:', e); }
+  }
+
+  function validate(obj) {
+    return obj && Array.isArray(obj.bets) && obj.settings &&
+      typeof obj.settings.initialBank === 'number' && typeof obj.settings.stakePct === 'number';
+  }
+
+  const get = () => state;
+
+  function addBet(bet) {
+    bet.id = state.nextId++;
+    state.bets.push(bet);
+    save();
+    return bet;
+  }
+
+  function updateBet(id, patch) {
+    const b = state.bets.find((x) => x.id === id);
+    if (b) { Object.assign(b, patch); save(); }
+    return b;
+  }
+
+  function deleteBet(id) {
+    state.bets = state.bets.filter((x) => x.id !== id);
+    save();
+  }
+
+  function setSettings(s) {
+    state.settings = { ...state.settings, ...s };
+    save();
+  }
+
+  function exportJSON() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    const d = new Date().toISOString().slice(0, 10);
+    a.href = URL.createObjectURL(blob);
+    a.download = `gestao-banca-${d}.json`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  }
+
+  function importJSON(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const obj = JSON.parse(reader.result);
+          if (!validate(obj)) throw new Error('Ficheiro inválido');
+          obj.nextId = Math.max(0, ...obj.bets.map((b) => b.id)) + 1;
+          state = obj;
+          save();
+          resolve(state);
+        } catch (e) { reject(e); }
+      };
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(file);
+    });
+  }
+
+  function reset() {
+    state = freshState();
+    save();
+    return state;
+  }
+
+  /** Apostas atuais no formato de data.js (para publicar cifrado). */
+  function toSeedRows() {
+    return Bank.sortChrono(state.bets).map((b) => [
+      b.date, b.competition, b.home, b.away, b.market, b.odd, b.stake,
+      b.status === 'pending' ? null : b.profit, b.status
+    ]);
+  }
+
+  /** Apaga os dados guardados neste browser. */
+  function clearLocal() { localStorage.removeItem(KEY); state = null; }
+
+  return { load, save, get, toSeedRows, clearLocal, addBet, updateBet, deleteBet, setSettings, exportJSON, importJSON, reset };
+})();

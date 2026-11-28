@@ -1,0 +1,610 @@
+/* =========================================================
+   app.js — interface
+   ========================================================= */
+function startApp() {
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+  /* ---------- Formatação ---------- */
+  const eur = (v) => (v ?? 0).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
+  const signed = (v) => (v > 0 ? '+' : '') + eur(v);
+  const pct = (v, d = 1) => (v * 100).toLocaleString('pt-PT', { minimumFractionDigits: d, maximumFractionDigits: d }) + '%';
+  const cls = (v) => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
+  const fmtDate = (iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y.slice(2)}`; };
+  const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const monthName = (key, short = false) => {
+    const [y, m] = key.split('-');
+    const n = MONTHS[+m - 1];
+    return short ? n.slice(0, 3) + ' ' + y.slice(2) : `${n} ${y}`;
+  };
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  const badge = (s) => `<span class="badge ${s}">${Bank.STATUS_LABEL[s]}</span>`;
+
+  let S = Store.load();
+
+  /* ---------- Toast & modal ---------- */
+  let toastTimer;
+  function toast(msg, type = 'ok') {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.className = `toast show ${type}`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  function confirmDialog(title, text, yesLabel = 'Confirmar') {
+    return new Promise((resolve) => {
+      $('#modalTitle').textContent = title;
+      $('#modalText').textContent = text;
+      $('#modalYes').textContent = yesLabel;
+      $('#modal').hidden = false;
+      const done = (v) => { $('#modal').hidden = true; $('#modalYes').onclick = $('#modalNo').onclick = null; resolve(v); };
+      $('#modalYes').onclick = () => done(true);
+      $('#modalNo').onclick = () => done(false);
+    });
+  }
+
+  /* ---------- Navegação ---------- */
+  let currentView = 'dashboard';
+  function go(view) {
+    currentView = view;
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
+    if (view === 'new' && !$('#betId').value) resetForm();
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    history.replaceState(null, '', `#${view}`);
+  }
+  $$('.nav-item').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-goto]');
+    if (g) { if (g.dataset.goto === 'new') resetForm(); go(g.dataset.goto); }
+  });
+
+  /* ---------- Render geral ---------- */
+  function render() {
+    const rows = Bank.monthly(S.bets, S.settings);
+    const cur = rows[rows.length - 1];
+    const sum = Bank.summary(S.bets);
+    const bank = Bank.round2(S.settings.initialBank + sum.profit);
+
+    $('#sideBank').textContent = eur(bank);
+    $('#sideBank').className = bank >= S.settings.initialBank ? 'pos' : 'neg';
+    $('#sideStake').textContent = eur(cur.stake);
+    const pb = $('#pendingBadge');
+    pb.hidden = !sum.pendingCount;
+    pb.textContent = sum.pendingCount;
+
+    ({
+      dashboard: () => renderDashboard(rows, sum, bank),
+      bets: renderBets,
+      new: updatePreview,
+      pending: renderPending,
+      stats: renderStats,
+      monthly: () => renderMonthly(rows),
+      settings: renderSettings
+    })[currentView]();
+  }
+
+  /* ---------- Dashboard ---------- */
+  function renderDashboard(rows, sum, bank) {
+    const cur = rows[rows.length - 1];
+    const st = Bank.streaks(S.bets);
+    const growth = (bank - S.settings.initialBank) / S.settings.initialBank;
+    const kpis = [
+      { label: 'Banca atual', value: eur(bank), sub: `${signed(sum.profit)} (${pct(growth)}) desde o início`, cls: 'highlight', valCls: '' },
+      { label: 'Lucro total', value: signed(sum.profit), sub: `${eur(sum.staked)} apostados`, valCls: cls(sum.profit), glow: sum.profit >= 0 ? 'rgba(34,197,94,.2)' : 'rgba(244,63,94,.2)' },
+      { label: 'ROI / Yield', value: pct(sum.roi, 2), sub: `Odd média ${sum.avgOdd.toFixed(2)}`, valCls: cls(sum.roi) },
+      { label: 'Taxa de acerto', value: pct(sum.hitRate), sub: `${sum.wins}G · ${sum.losses}P · ${sum.voids}N`, glow: 'rgba(34,211,238,.2)' },
+      { label: `Stake de ${monthName(cur.key).split(' ')[0]}`, value: eur(cur.stake), sub: `${S.settings.stakePct}% de ${eur(cur.startBank)}` },
+      { label: 'Mês atual', value: signed(cur.profit), sub: `${cur.n} apostas · ROI ${pct(cur.roi)}`, valCls: cls(cur.profit) },
+      { label: 'Pendentes', value: sum.pendingCount, sub: `${eur(sum.pendingStake)} em jogo`, glow: 'rgba(245,158,11,.2)' },
+      { label: 'Sequência', value: st.curType ? `${st.cur}${st.curType === 'W' ? 'G' : 'P'}` : '—', sub: `Máx: ${st.bestW} ganhas · ${st.bestL} perdidas`, valCls: st.curType === 'W' ? 'pos' : st.curType === 'L' ? 'neg' : '' }
+    ];
+    $('#kpis').innerHTML = kpis.map((k) => `
+      <div class="kpi ${k.cls || ''}" style="${k.glow ? `--glow:${k.glow}` : ''}">
+        <div class="k-label">${k.label}</div>
+        <div class="k-value ${k.valCls || ''}">${k.value}</div>
+        <div class="k-sub">${k.sub}</div>
+      </div>`).join('');
+
+    const series = Bank.bankSeries(S.bets, S.settings);
+    const vals = series.map((p) => p.value);
+    $('#bankRange').textContent = `Mín ${eur(Math.min(...vals))} · Máx ${eur(Math.max(...vals))}`;
+    Charts.bank(series, S.settings.initialBank);
+    Charts.monthly(rows, (k) => monthName(k, true));
+    Charts.results(sum);
+
+    const recent = Bank.sortChrono(S.bets).reverse().slice(0, 8);
+    $('#recentTable').innerHTML = betsTableHTML(recent, false);
+  }
+
+  /* ---------- Tabela de apostas ---------- */
+  const COLS = [
+    { key: 'date', label: 'Data' },
+    { key: 'match', label: 'Jogo' },
+    { key: 'market', label: 'Aposta' },
+    { key: 'odd', label: 'Odd', num: true },
+    { key: 'stake', label: 'Entrada', num: true },
+    { key: 'status', label: 'Estado' },
+    { key: 'profit', label: 'Resultado', num: true }
+  ];
+
+  function betsTableHTML(list, sortable = true) {
+    if (!list.length) return `<tbody><tr><td><div class="empty"><div class="big">🔍</div>Sem apostas para mostrar</div></td></tr></tbody>`;
+    const head = COLS.map((c) => {
+      const sorted = sortable && sortState.key === c.key;
+      return `<th ${sortable ? `data-sort="${c.key}"` : ''} class="${c.num ? 'num' : ''} ${sorted ? 'sorted' + (sortState.dir === 1 ? ' asc' : '') : ''}">${c.label}</th>`;
+    }).join('') + '<th></th>';
+    const body = list.map((b) => `
+      <tr>
+        <td>${fmtDate(b.date)}</td>
+        <td class="match">${esc(b.home)} <span class="muted">vs</span> ${esc(b.away)}<small>${esc(b.competition)}</small></td>
+        <td>${esc(b.market)}</td>
+        <td class="num">${b.odd.toFixed(2)}</td>
+        <td class="num">${eur(b.stake)}${b.units !== 1 ? ` <span class="muted small">${b.units}u</span>` : ''}</td>
+        <td>${badge(b.status)}</td>
+        <td class="num ${cls(b.profit)}"><strong>${b.status === 'pending' ? '—' : signed(b.profit)}</strong></td>
+        <td class="actions">
+          <button class="icon-btn" data-edit="${b.id}" title="Editar">✎</button>
+          <button class="icon-btn del" data-del="${b.id}" title="Apagar">🗑</button>
+        </td>
+      </tr>`).join('');
+    return `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+  }
+
+  const sortState = { key: 'date', dir: -1 };
+  const PAGE_SIZE = 25;
+  let page = 1;
+
+  function fillSelect(sel, values, labelFn = (v) => v) {
+    const cur = sel.value;
+    const first = sel.options[0].outerHTML;
+    sel.innerHTML = first + values.map((v) => `<option value="${esc(v)}">${esc(labelFn(v))}</option>`).join('');
+    if (values.includes(cur)) sel.value = cur;
+  }
+
+  const uniq = (arr) => [...new Set(arr)].sort((a, b) => a.localeCompare(b, 'pt'));
+  const months = () => [...new Set(S.bets.map((b) => Bank.monthKey(b.date)))].sort().reverse();
+
+  function filteredBets() {
+    const q = $('#fSearch').value.trim().toLowerCase();
+    const m = $('#fMonth').value, c = $('#fComp').value, mk = $('#fMarket').value, st = $('#fStatus').value;
+    return S.bets.filter((b) =>
+      (!m || Bank.monthKey(b.date) === m) &&
+      (!c || b.competition === c) &&
+      (!mk || b.market === mk) &&
+      (!st || b.status === st) &&
+      (!q || `${b.home} ${b.away} ${b.competition} ${b.market}`.toLowerCase().includes(q)));
+  }
+
+  function sortBets(list) {
+    const { key, dir } = sortState;
+    const val = (b) => (key === 'match' ? b.home : b[key]);
+    return [...list].sort((a, b) => {
+      const va = val(a), vb = val(b);
+      const r = typeof va === 'number' ? va - vb : String(va).localeCompare(String(vb), 'pt');
+      return r * dir || (b.id - a.id) * (key === 'date' ? -dir : 1);
+    });
+  }
+
+  function renderBets() {
+    fillSelect($('#fMonth'), months(), (k) => monthName(k));
+    fillSelect($('#fComp'), uniq(S.bets.map((b) => b.competition)));
+    fillSelect($('#fMarket'), uniq(S.bets.map((b) => b.market)));
+
+    const list = sortBets(filteredBets());
+    const s = Bank.summary(list);
+    $('#betsCount').textContent = `${list.length} de ${S.bets.length} apostas`;
+    $('#filterSummary').innerHTML = `
+      <span class="pill">Apostas <strong>${s.n}</strong></span>
+      <span class="pill">Apostado <strong>${eur(s.staked)}</strong></span>
+      <span class="pill">Lucro <strong class="${cls(s.profit)}">${signed(s.profit)}</strong></span>
+      <span class="pill">ROI <strong class="${cls(s.roi)}">${pct(s.roi)}</strong></span>
+      <span class="pill">Acerto <strong>${pct(s.hitRate)}</strong></span>
+      <span class="pill">Odd média <strong>${s.avgOdd.toFixed(2)}</strong></span>`;
+
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    page = Math.min(page, pages);
+    $('#betsTable').innerHTML = betsTableHTML(list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE));
+    renderPager(pages);
+  }
+
+  function renderPager(pages) {
+    if (pages <= 1) { $('#pager').innerHTML = ''; return; }
+    const btn = (p, label = p, dis = false) => `<button data-page="${p}" class="${p === page && label === p ? 'active' : ''}" ${dis ? 'disabled' : ''}>${label}</button>`;
+    let html = btn(page - 1, '‹', page === 1);
+    for (let p = 1; p <= pages; p++) {
+      if (p === 1 || p === pages || Math.abs(p - page) <= 1) html += btn(p);
+      else if (Math.abs(p - page) === 2) html += '<span class="muted">…</span>';
+    }
+    html += btn(page + 1, '›', page === pages);
+    $('#pager').innerHTML = html;
+  }
+
+  $('#pager').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-page]');
+    if (b && !b.disabled) { page = +b.dataset.page; renderBets(); $('#betsTable').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  });
+
+  $('#betsTable').addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-sort]');
+    if (!th) return;
+    const k = th.dataset.sort;
+    sortState.dir = sortState.key === k ? -sortState.dir : (k === 'date' || k === 'profit' || k === 'odd' || k === 'stake' ? -1 : 1);
+    sortState.key = k;
+    renderBets();
+  });
+
+  ['#fSearch', '#fMonth', '#fComp', '#fMarket', '#fStatus'].forEach((id) =>
+    $(id).addEventListener('input', () => { page = 1; renderBets(); }));
+  $('#fClear').addEventListener('click', () => {
+    ['#fSearch', '#fMonth', '#fComp', '#fMarket', '#fStatus'].forEach((id) => { $(id).value = ''; });
+    page = 1; renderBets();
+  });
+
+  // Editar / apagar (em qualquer tabela ou cartão)
+  document.addEventListener('click', async (e) => {
+    const ed = e.target.closest('[data-edit]');
+    if (ed) { editBet(+ed.dataset.edit); return; }
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      const b = S.bets.find((x) => x.id === +del.dataset.del);
+      if (!b) return;
+      const ok = await confirmDialog('Apagar aposta?', `${b.home} vs ${b.away} — ${b.market} (${fmtDate(b.date)}). Esta ação não pode ser desfeita.`, 'Apagar');
+      if (ok) { Store.deleteBet(b.id); toast('Aposta apagada'); render(); }
+    }
+  });
+
+  /* ---------- Formulário ---------- */
+  let formStatus = 'pending';
+
+  function setStatus(s) {
+    formStatus = s;
+    $$('#statusPicker .st').forEach((b) => b.classList.toggle('active', b.dataset.s === s));
+    updatePreview();
+  }
+  $$('#statusPicker .st').forEach((b) => b.addEventListener('click', () => setStatus(b.dataset.s)));
+
+  function setUnits(u) {
+    $('#iUnits').value = u;
+    $$('.units .chip').forEach((c) => c.classList.toggle('active', +c.dataset.u === +u));
+    updatePreview();
+  }
+  $$('.units .chip').forEach((c) => c.addEventListener('click', () => setUnits(c.dataset.u)));
+  $('#iUnits').addEventListener('input', () => setUnits($('#iUnits').value));
+
+  $('#iManual').addEventListener('change', () => {
+    const on = $('#iManual').checked;
+    $('#manualWrap').hidden = $('#stakeWrap').hidden = !on;
+    if (on) {
+      if (!$('#iStake').value) $('#iStake').value = autoStake().toFixed(2);
+      if ($('#iProfit').value === '') $('#iProfit').value = Bank.calcProfit(+$('#iStake').value, +$('#iOdd').value || 1, formStatus).toFixed(2);
+    }
+    updatePreview();
+  });
+  ['#iDate', '#iOdd', '#iStake', '#iProfit'].forEach((id) => $(id).addEventListener('input', updatePreview));
+
+  /** Bets excluindo a que está a ser editada (para não influenciar a stake do próprio mês). */
+  const otherBets = () => { const id = +$('#betId').value; return id ? S.bets.filter((b) => b.id !== id) : S.bets; };
+  const monthStake = () => Bank.stakeFor($('#iDate').value || todayISO(), otherBets(), S.settings);
+  const autoStake = () => Bank.round2(monthStake() * (+$('#iUnits').value || 0));
+
+  function formValues() {
+    const manual = $('#iManual').checked;
+    const odd = +$('#iOdd').value || 0;
+    const stake = manual ? (+$('#iStake').value || 0) : autoStake();
+    const profit = manual && formStatus !== 'pending' ? (+$('#iProfit').value || 0) : Bank.calcProfit(stake, odd, formStatus);
+    return { manual, odd, stake, profit };
+  }
+
+  function updatePreview() {
+    const { odd, stake, profit } = formValues();
+    $('#pvMonthStake').textContent = eur(monthStake());
+    $('#pvStake').textContent = eur(stake);
+    $('#pvReturn').textContent = odd ? eur(stake * odd) : '—';
+    $('#pvProfit').textContent = odd ? signed(Bank.round2(stake * (odd - 1))) : '—';
+    const r = $('#pvResult');
+    r.textContent = formStatus === 'pending' ? 'Pendente' : signed(profit);
+    r.className = formStatus === 'pending' ? 'accent' : cls(profit);
+    $('#pvPct').textContent = S.settings.stakePct;
+  }
+
+  function fillDatalists() {
+    const opt = (arr) => arr.map((v) => `<option value="${esc(v)}">`).join('');
+    $('#dlComp').innerHTML = opt(uniq(S.bets.map((b) => b.competition)));
+    $('#dlTeams').innerHTML = opt(uniq(S.bets.flatMap((b) => [b.home, b.away])));
+    $('#dlMarkets').innerHTML = opt(uniq(S.bets.map((b) => b.market)));
+  }
+
+  function resetForm() {
+    $('#betForm').reset();
+    $('#betId').value = '';
+    $('#iDate').value = todayISO();
+    $('#iManual').checked = false;
+    $('#manualWrap').hidden = $('#stakeWrap').hidden = true;
+    $('#formTitle').textContent = 'Nova aposta';
+    $('#formSubmit').textContent = 'Guardar aposta';
+    fillDatalists();
+    setUnits(1);
+    setStatus('pending');
+  }
+
+  function editBet(id) {
+    const b = S.bets.find((x) => x.id === id);
+    if (!b) return;
+    go('new');
+    fillDatalists();
+    $('#betId').value = b.id;
+    $('#iDate').value = b.date;
+    $('#iComp').value = b.competition;
+    $('#iHome').value = b.home;
+    $('#iAway').value = b.away;
+    $('#iMarket').value = b.market;
+    $('#iOdd').value = b.odd;
+    $('#iManual').checked = !!b.manual;
+    $('#manualWrap').hidden = $('#stakeWrap').hidden = !b.manual;
+    $('#iStake').value = b.stake;
+    $('#iProfit').value = b.profit;
+    $('#formTitle').textContent = 'Editar aposta';
+    $('#formSubmit').textContent = 'Guardar alterações';
+    setUnits(b.units);
+    setStatus(b.status);
+  }
+
+  $('#formCancel').addEventListener('click', () => { resetForm(); go('bets'); });
+
+  $('#betForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { manual, odd, stake, profit } = formValues();
+    if (odd < 1.01) { toast('Odd inválida', 'err'); return; }
+    if (stake <= 0) { toast('Entrada inválida', 'err'); return; }
+    const ms = monthStake();
+    const bet = {
+      date: $('#iDate').value,
+      competition: $('#iComp').value.trim(),
+      home: $('#iHome').value.trim(),
+      away: $('#iAway').value.trim(),
+      market: $('#iMarket').value.trim(),
+      odd: Bank.round2(odd),
+      units: manual ? Bank.round2(stake / ms) : +$('#iUnits').value,
+      stake, profit,
+      status: formStatus,
+      manual
+    };
+    const id = +$('#betId').value;
+    if (id) { Store.updateBet(id, bet); toast('Aposta atualizada ✓'); }
+    else { Store.addBet(bet); toast(bet.status === 'pending' ? 'Aposta pendente registada ✓' : 'Aposta registada ✓'); }
+    resetForm();
+    go(bet.status === 'pending' ? 'pending' : 'bets');
+  });
+
+  /* ---------- Pendentes ---------- */
+  function renderPending() {
+    const list = Bank.sortChrono(S.bets.filter((b) => b.status === 'pending'));
+    if (!list.length) {
+      $('#pendingList').innerHTML = `<div class="card empty" style="grid-column:1/-1"><div class="big">✅</div>Não tens apostas pendentes.<br><br><button class="btn btn-primary" data-goto="new">＋ Registar aposta</button></div>`;
+      return;
+    }
+    $('#pendingList').innerHTML = list.map((b) => `
+      <div class="pending-card">
+        <div class="p-top"><span>${fmtDate(b.date)} · ${esc(b.competition)}</span>${badge('pending')}</div>
+        <div class="p-match">${esc(b.home)} <span class="muted">vs</span> ${esc(b.away)}</div>
+        <div class="p-market">${esc(b.market)}</div>
+        <div class="p-nums">
+          <span>Odd <strong>${b.odd.toFixed(2)}</strong></span>
+          <span>Entrada <strong>${eur(b.stake)}</strong></span>
+          <span>Lucro pot. <strong class="pos">${signed(Bank.round2(b.stake * (b.odd - 1)))}</strong></span>
+        </div>
+        <div class="p-actions">
+          <button class="btn btn-won" data-resolve="${b.id}" data-s="won">✓ Ganha</button>
+          <button class="btn btn-lost" data-resolve="${b.id}" data-s="lost">✕ Perdida</button>
+          <button class="btn btn-void" data-resolve="${b.id}" data-s="void">○ Nula</button>
+          <button class="icon-btn" data-edit="${b.id}" title="Editar (½ ganha, ½ perdida…)">✎</button>
+        </div>
+      </div>`).join('');
+  }
+
+  $('#pendingList').addEventListener('click', (e) => {
+    const r = e.target.closest('[data-resolve]');
+    if (!r) return;
+    const b = S.bets.find((x) => x.id === +r.dataset.resolve);
+    const status = r.dataset.s;
+    Store.updateBet(b.id, { status, profit: Bank.calcProfit(b.stake, b.odd, status) });
+    toast(`${b.home} vs ${b.away}: ${Bank.STATUS_LABEL[status]} (${signed(Bank.calcProfit(b.stake, b.odd, status))})`, status === 'lost' ? 'err' : 'ok');
+    render();
+  });
+
+  /* ---------- Estatísticas ---------- */
+  let statsGroup = 'market';
+  const statsSort = { key: 'profit', dir: -1 };
+
+  $$('#statsTabs .tab').forEach((t) => t.addEventListener('click', () => {
+    statsGroup = t.dataset.group;
+    $$('#statsTabs .tab').forEach((x) => x.classList.toggle('active', x === t));
+    renderStats();
+  }));
+  $('#statsMonth').addEventListener('input', renderStats);
+  $('#statsSearch').addEventListener('input', renderStats);
+  $('#statsTable').addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-sort]');
+    if (!th) return;
+    const k = th.dataset.sort;
+    statsSort.dir = statsSort.key === k ? -statsSort.dir : (k === 'name' ? 1 : -1);
+    statsSort.key = k;
+    renderStats();
+  });
+
+  function renderStats() {
+    fillSelect($('#statsMonth'), months(), (k) => monthName(k));
+    const m = $('#statsMonth').value;
+    const bets = S.bets.filter((b) => b.status !== 'pending' && (!m || Bank.monthKey(b.date) === m));
+
+    Charts.odds(Bank.oddsStats(bets));
+    Charts.markets(Bank.groupStats(bets, (b) => b.market));
+
+    const keyFns = {
+      market: (b) => b.market,
+      competition: (b) => b.competition,
+      team: (b) => [b.home, b.away],
+      side: (b) => Bank.sideOf(b.market)
+    };
+    const q = $('#statsSearch').value.trim().toLowerCase();
+    let rows = Bank.groupStats(bets, keyFns[statsGroup]).filter((r) => !q || r.name.toLowerCase().includes(q));
+    const { key, dir } = statsSort;
+    rows.sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name, 'pt') : a[key] - b[key]) * dir || b.n - a.n);
+
+    const cols = [
+      ['name', { market: 'Mercado', competition: 'Competição', team: 'Equipa', side: 'Lado' }[statsGroup], false],
+      ['n', 'Apostas', true], ['wins', 'G', true], ['losses', 'P', true], ['voids', 'N', true],
+      ['hitRate', 'Acerto', false], ['avgOdd', 'Odd média', true], ['staked', 'Apostado', true],
+      ['profit', 'Lucro', true], ['roi', 'ROI', true]
+    ];
+    const head = cols.map(([k, l, num]) => `<th data-sort="${k}" class="${num ? 'num' : ''} ${key === k ? 'sorted' + (dir === 1 ? ' asc' : '') : ''}">${l}</th>`).join('');
+    const body = rows.map((r) => `
+      <tr>
+        <td class="match">${esc(r.name)}</td>
+        <td class="num">${r.n}</td>
+        <td class="num pos">${r.wins}</td>
+        <td class="num neg">${r.losses}</td>
+        <td class="num muted">${r.voids}</td>
+        <td><div style="display:flex;align-items:center;gap:8px"><div class="bar"><span style="width:${(r.hitRate * 100).toFixed(0)}%"></span></div>${pct(r.hitRate, 0)}</div></td>
+        <td class="num">${r.avgOdd.toFixed(2)}</td>
+        <td class="num">${eur(r.staked)}</td>
+        <td class="num ${cls(r.profit)}"><strong>${signed(r.profit)}</strong></td>
+        <td class="num ${cls(r.roi)}">${pct(r.roi)}</td>
+      </tr>`).join('');
+    $('#statsTable').innerHTML = rows.length
+      ? `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`
+      : `<tbody><tr><td><div class="empty">Sem dados</div></td></tr></tbody>`;
+  }
+
+  /* ---------- Mensal ---------- */
+  function renderMonthly(rows) {
+    const curKey = rows[rows.length - 1].key;
+    $('#monthCards').innerHTML = [...rows].reverse().map((r) => `
+      <div class="month-card ${r.key === curKey ? 'current' : ''}">
+        <h4>${monthName(r.key)} ${r.key === curKey ? '<span class="badge pending">Atual</span>' : ''}</h4>
+        <div class="m-profit ${cls(r.profit)}">${signed(r.profit)}</div>
+        <div class="m-row"><span>Banca inicial</span><strong>${eur(r.startBank)}</strong></div>
+        <div class="m-row"><span>Stake (1u)</span><strong class="accent">${eur(r.stake)}</strong></div>
+        <div class="m-row"><span>Apostas</span><strong>${r.n}${r.pending ? ` (${r.pending} pend.)` : ''}</strong></div>
+        <div class="m-row"><span>Acerto</span><strong>${pct(r.hitRate)}</strong></div>
+        <div class="m-row"><span>ROI</span><strong class="${cls(r.roi)}">${pct(r.roi)}</strong></div>
+        <div class="m-row"><span>Banca final</span><strong>${eur(r.endBank)}</strong></div>
+      </div>`).join('');
+
+    Charts.monthBank(rows, (k) => monthName(k, true));
+
+    const tot = Bank.summary(S.bets);
+    $('#monthTable').innerHTML = `
+      <thead><tr>
+        <th>Mês</th><th class="num">Banca inicial</th><th class="num">Stake</th><th class="num">Apostas</th>
+        <th class="num">G / P / N</th><th class="num">Acerto</th><th class="num">Apostado</th>
+        <th class="num">Lucro</th><th class="num">ROI</th><th class="num">Banca final</th>
+      </tr></thead>
+      <tbody>${rows.map((r) => `
+        <tr>
+          <td class="match" style="text-transform:capitalize">${monthName(r.key)}</td>
+          <td class="num">${eur(r.startBank)}</td>
+          <td class="num accent">${eur(r.stake)}</td>
+          <td class="num">${r.n}</td>
+          <td class="num"><span class="pos">${r.wins}</span> / <span class="neg">${r.losses}</span> / <span class="muted">${r.voids}</span></td>
+          <td class="num">${pct(r.hitRate)}</td>
+          <td class="num">${eur(r.staked)}</td>
+          <td class="num ${cls(r.profit)}"><strong>${signed(r.profit)}</strong></td>
+          <td class="num ${cls(r.roi)}">${pct(r.roi)}</td>
+          <td class="num"><strong>${eur(r.endBank)}</strong></td>
+        </tr>`).join('')}
+      </tbody>
+      <tfoot><tr>
+        <td>Total</td><td class="num">${eur(S.settings.initialBank)}</td><td></td><td class="num">${tot.n}</td>
+        <td class="num"><span class="pos">${tot.wins}</span> / <span class="neg">${tot.losses}</span> / <span class="muted">${tot.voids}</span></td>
+        <td class="num">${pct(tot.hitRate)}</td><td class="num">${eur(tot.staked)}</td>
+        <td class="num ${cls(tot.profit)}">${signed(tot.profit)}</td><td class="num ${cls(tot.roi)}">${pct(tot.roi)}</td>
+        <td class="num">${eur(S.settings.initialBank + tot.profit)}</td>
+      </tr></tfoot>`;
+  }
+
+  /* ---------- Definições ---------- */
+  function renderSettings() {
+    $('#sBank').value = S.settings.initialBank;
+    $('#sPct').value = S.settings.stakePct;
+  }
+
+  $('#settingsForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const initialBank = +$('#sBank').value, stakePct = +$('#sPct').value;
+    if (!(initialBank > 0) || !(stakePct > 0)) { toast('Valores inválidos', 'err'); return; }
+    Store.setSettings({ initialBank, stakePct });
+    toast('Definições guardadas ✓');
+    render();
+  });
+
+  $('#btnExport').addEventListener('click', () => { Store.exportJSON(); toast('Backup exportado ✓'); });
+
+  $('#fileImport').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const ok = await confirmDialog('Importar backup?', `Os dados atuais serão substituídos pelo conteúdo de "${f.name}".`, 'Importar');
+    if (!ok) return;
+    try { S = await Store.importJSON(f); toast(`Importadas ${S.bets.length} apostas ✓`); render(); }
+    catch (err) { toast('Erro: ficheiro inválido', 'err'); }
+  });
+
+  $('#btnReset').addEventListener('click', async () => {
+    const ok = await confirmDialog('Repor dados originais?', 'Todas as apostas e definições atuais serão substituídas pelas apostas de agosto a novembro. Exporta um backup antes se quiseres guardar as alterações.', 'Repor');
+    if (!ok) return;
+    S = Store.reset();
+    toast('Dados repostos ✓');
+    render();
+  });
+
+  /* ---------- Publicar (dados cifrados) ---------- */
+  $('#publishForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const p1 = $('#pubPass').value, p2 = $('#pubPass2').value;
+    if (p1.length < 8) { toast('A palavra-passe precisa de pelo menos 8 caracteres', 'err'); return; }
+    if (p1 !== p2) { toast('As palavras-passe não coincidem', 'err'); return; }
+    const btn = $('#pubBtn');
+    btn.disabled = true; btn.textContent = 'A cifrar…';
+    try {
+      const bets = Store.toSeedRows();
+      const version = 'p' + Date.now().toString(36);
+      const payload = await Vault.encrypt({ version, settings: S.settings, bets }, p1);
+      const text = JSON.stringify(payload);
+      if (window.showSaveFilePicker) {
+        try {
+          const h = await showSaveFilePicker({ suggestedName: 'data.enc.json', types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }] });
+          const w = await h.createWritable(); await w.write(text); await w.close();
+        } catch (err) { if (err.name === 'AbortError') return; throw err; }
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.download = 'data.enc.json'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 0);
+      }
+      $('#pubPass').value = $('#pubPass2').value = '';
+      toast(`data.enc.json gerado com ${bets.length} apostas ✓`);
+    } catch (err) {
+      console.error(err); toast('Erro ao cifrar', 'err');
+    } finally { btn.disabled = false; btn.textContent = '🔒 Gerar data.enc.json'; }
+  });
+
+  $('#btnLock').hidden = !window.PUBLISHED;
+  $('#btnLock').addEventListener('click', async () => {
+    const ok = await confirmDialog('Bloquear e apagar deste dispositivo?', 'A chave e as apostas guardadas neste browser são apagadas. Apostas registadas aqui que ainda não foram publicadas perdem-se — exporta um backup antes, se for o caso.', 'Bloquear');
+    if (!ok) return;
+    Boot.forget();
+    location.reload();
+  });
+
+  /* ---------- Arranque ---------- */
+  if (!Charts.available) console.warn('Chart.js não carregou (sem internet?) — gráficos desativados.');
+  resetForm();
+  const fromHash = () => { const h = location.hash.slice(1); return $(`#view-${h}`) ? h : 'dashboard'; };
+  window.addEventListener('hashchange', () => go(fromHash()));
+  go(fromHash());
+}

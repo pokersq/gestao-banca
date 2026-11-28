@@ -1,0 +1,5 @@
+# Dados privados — nunca publicar em claro
+*.txt
+js/data.js
+gestao-banca-*.json
+.claude/
